@@ -1,0 +1,395 @@
+<template id="world-tpl">
+  <div data-composition-id="world-comp" data-width="1080" data-height="1920" data-duration="47.31">
+<link rel="stylesheet" href="../assets/stage.css"><script src="../assets/media/gsap.min.js"></script><script src="../assets/explainer-data.js"></script><script src="../assets/stage.js"></script><script src="../assets/three.min.js"></script><script src="../assets/studio3d.js"></script>
+    <canvas id="webgl" width="1080" height="1920" data-layout-allow-overflow style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+    <script>
+      /* Pope vs Cats: five low-poly acts on one long camera take (9:16). Every pose is a pure function of t. */
+      const T = THREE;
+      const studio = Studio3D.create("world-comp", "#webgl", {
+        background: 0x14102a, fogDensity: 0.022, fov: 46,
+        bloom: { threshold: 1.0, bloomStrength: 0.5, exposure: 1.08, vignette: 0.3 },
+      });
+      const S = studio, scene = S.scene, cam = S.camera;
+      const R = S.seededRng(11);
+      const clamp01 = (x) => Math.max(0, Math.min(1, x));
+      const sm = S.smoothstep;
+      const lin = (h) => new T.Color(h).convertSRGBToLinear();
+      const M = (h, o) => new T.MeshStandardMaterial(Object.assign({ color: lin(h), flatShading: true, roughness: 0.82, metalness: 0.04 }, o || {}));
+      const G = (h, k) => new T.MeshBasicMaterial({ color: new T.Color(h).multiplyScalar(k || 2), toneMapped: false });
+      const FX = (h, op) => new T.MeshBasicMaterial({ color: new T.Color(h), transparent: true, opacity: op === undefined ? 0.5 : op, toneMapped: false, depthWrite: false });
+      const mk = (geo, m, x, y, z) => { const o = new T.Mesh(geo, m); o.position.set(x || 0, y || 0, z || 0); return o; };
+      const light = (type, hex, k, x, y, z, dist) => {
+        const l = type === "point" ? new T.PointLight(hex, k, dist || 30, 1.6) : new T.DirectionalLight(hex, k);
+        l.position.set(x, y, z); scene.add(l); return l;
+      };
+
+      /* Exact spoken-word times (from words.json) with estimated fallbacks. */
+      const DATA = window.__EXPLAINER_DATA__ || {};
+      const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      function at(phrase, fb) {
+        const tg = phrase.split(/\s+/).map(norm).filter(Boolean), ws = DATA.words || [];
+        let best = null;
+        for (let i = 0; i + tg.length <= ws.length; i++) {
+          let ok = true;
+          for (let j = 0; j < tg.length; j++) if (norm(ws[i + j].text) !== tg[j]) { ok = false; break; }
+          if (ok && (best === null || Math.abs(ws[i].start - fb) < Math.abs(best - fb))) best = ws[i].start;
+        }
+        return best !== null && Math.abs(best - fb) < 3.5 ? best : fb;
+      }
+
+      const ACT_X = [0, 40, 80, 120, 160];
+      const SPAN = [[0, 7.04], [7.04, 18.47], [18.47, 30.86], [30.86, 37.85], [37.85, 47.31]];
+      const acts = ACT_X.map((x) => { const g = new T.Group(); g.position.x = x; scene.add(g); return g; });
+      const [A, B, C, D, E] = acts;
+      const U = [];
+
+      light("dir", 0xffe2b8, 0.9, 6, 12, 9);
+
+      /* ---------- builders ---------- */
+      function plaza(g, hex, r) {
+        const f = mk(new T.CircleGeometry(r, 24), M(hex), 0, 0, 0); f.rotation.x = -Math.PI / 2; g.add(f);
+        for (let i = 0; i < 26; i++) {
+          const a = (i / 26) * Math.PI * 2, s = mk(new T.BoxGeometry(0.9, 0.5 + R() * 0.5, 0.7), M(0x4b4466), Math.cos(a) * r * 0.92, 0.25, Math.sin(a) * r * 0.92);
+          s.rotation.y = -a; g.add(s);
+        }
+      }
+      function makeCat(fur, eye, sc) {
+        const g = new T.Group(), fm = M(fur, { roughness: 0.9 });
+        const body = mk(new T.IcosahedronGeometry(0.5, 1), fm, 0, 0.55, 0); body.scale.set(0.85, 0.8, 1.3); g.add(body);
+        const head = new T.Group(); head.position.set(0, 0.98, 0.7); g.add(head);
+        head.add(mk(new T.IcosahedronGeometry(0.36, 1), fm));
+        const eyes = [];
+        [-1, 1].forEach((s) => {
+          const ear = mk(new T.ConeGeometry(0.13, 0.3, 4), fm, s * 0.2, 0.3, -0.02); ear.rotation.z = -s * 0.28; head.add(ear);
+          const e = mk(new T.SphereGeometry(0.08, 8, 6), G(eye, 2.8), s * 0.15, 0.05, 0.3); e.scale.set(1, 1.5, 0.5); head.add(e); eyes.push(e);
+        });
+        head.add(mk(new T.ConeGeometry(0.05, 0.08, 4), M(0xff8aa0), 0, -0.06, 0.35));
+        [[-0.2, 0.45], [0.2, 0.45], [-0.2, -0.45], [0.2, -0.45]].forEach((p) => g.add(mk(new T.CylinderGeometry(0.1, 0.08, 0.5, 5), fm, p[0], 0.25, p[1])));
+        const curve = new T.CatmullRomCurve3([new T.Vector3(0, 0.6, -0.6), new T.Vector3(0, 0.7, -1.0), new T.Vector3(0, 1.1, -1.15), new T.Vector3(0, 1.5, -1.0)]);
+        g.add(mk(new T.TubeGeometry(curve, 10, 0.07, 5, false), fm));
+        g.scale.setScalar(sc || 1);
+        g.userData = { head, eyes, sc: sc || 1 };
+        return g;
+      }
+      const blink = (t, ph) => (Math.abs(((t + ph) % 3.1) - 3.0) < 0.09 ? 0.1 : 1);
+      function catLife(c, t, ph) { c.userData.head.rotation.y = 0.1 * Math.sin(t * 1.2 + ph); c.userData.eyes.forEach((e) => { e.scale.y = 1.5 * blink(t, ph); }); }
+
+      function makePope() {
+        const g = new T.Group(), white = M(0xf4f1ea), gold = M(0xf2b01e, { metalness: 0.6, roughness: 0.35 }), skin = M(0xf0c9a0);
+        g.add(mk(new T.CylinderGeometry(0.2, 0.7, 1.7, 8), white, 0, 0.85, 0));
+        const trim = mk(new T.TorusGeometry(0.62, 0.05, 5, 12), gold, 0, 0.12, 0); trim.rotation.x = Math.PI / 2; g.add(trim);
+        g.add(mk(new T.BoxGeometry(0.2, 1.2, 0.06), M(0xb91c1c), 0, 0.95, 0.3));
+        const head = new T.Group(); head.position.y = 1.95; g.add(head);
+        head.add(mk(new T.IcosahedronGeometry(0.3, 1), skin));
+        const mit = mk(new T.ConeGeometry(0.3, 0.85, 4), gold, 0, 0.62, 0); mit.rotation.y = Math.PI / 4; head.add(mit);
+        head.add(mk(new T.CylinderGeometry(0.31, 0.31, 0.1, 8), white, 0, 0.28, 0));
+        [-1, 1].forEach((s) => {
+          head.add(mk(new T.SphereGeometry(0.04, 6, 5), M(0x111111), s * 0.11, 0.03, 0.27));
+          const br = mk(new T.BoxGeometry(0.14, 0.035, 0.03), M(0x777777), s * 0.11, 0.12, 0.28); br.rotation.z = s * 0.4; head.add(br);
+        });
+        const arms = [-1, 1].map((s) => {
+          const p = new T.Group(); p.position.set(s * 0.42, 1.5, 0); p.add(mk(new T.CylinderGeometry(0.09, 0.08, 0.8, 5), white, 0, -0.4, 0)); p.add(mk(new T.SphereGeometry(0.1, 6, 5), skin, 0, -0.82, 0)); g.add(p); return p;
+        });
+        g.userData = { armL: arms[0], armR: arms[1], head };
+        return g;
+      }
+      function makeRat(hat, hex) {
+        const g = new T.Group(), fm = M(0x8b8f98), pink = M(0xf4a3b5);
+        const body = mk(new T.IcosahedronGeometry(0.28, 1), fm, 0, 0.26, 0); body.scale.set(0.8, 0.7, 1.5); g.add(body);
+        const snout = mk(new T.ConeGeometry(0.14, 0.34, 5), fm, 0, 0.3, 0.5); snout.rotation.x = Math.PI / 2; g.add(snout);
+        g.add(mk(new T.SphereGeometry(0.035, 5, 4), pink, 0, 0.3, 0.68));
+        [-1, 1].forEach((s) => {
+          const ear = mk(new T.SphereGeometry(0.1, 6, 5), pink, s * 0.12, 0.45, 0.28); ear.scale.z = 0.4; g.add(ear);
+          g.add(mk(new T.SphereGeometry(0.03, 5, 4), G(0xff3030, 2.4), s * 0.07, 0.38, 0.5));
+        });
+        const tail = new T.CatmullRomCurve3([new T.Vector3(0, 0.2, -0.4), new T.Vector3(0, 0.12, -0.7), new T.Vector3(0.1, 0.2, -0.95)]);
+        g.add(mk(new T.TubeGeometry(tail, 8, 0.025, 4, false), pink));
+        if (hat) { const h = mk(new T.ConeGeometry(0.12, 0.3, 6), M(hex || 0xff4fa3), 0, 0.62, 0.3); h.rotation.x = -0.3; g.add(h); }
+        return g;
+      }
+      function makeFolk(hex, torch) {
+        const g = new T.Group();
+        g.add(mk(new T.ConeGeometry(0.3, 1.0, 6), M(hex), 0, 0.5, 0));
+        g.add(mk(new T.IcosahedronGeometry(0.18, 1), M(0xf0c9a0), 0, 1.1, 0));
+        let flame = null;
+        if (torch) {
+          g.add(mk(new T.CylinderGeometry(0.03, 0.03, 0.7, 5), M(0x6b4423), 0.32, 1.0, 0.1));
+          flame = mk(new T.SphereGeometry(0.11, 6, 5), G(0xffa030, 2.6), 0.32, 1.42, 0.1); flame.scale.y = 1.4; g.add(flame);
+        }
+        g.userData = { flame };
+        return g;
+      }
+      function makeVirus() {
+        const g = new T.Group(), up = new T.Vector3(0, 1, 0);
+        g.add(mk(new T.IcosahedronGeometry(1, 1), G(0x7dff5a, 1.6)));
+        for (let i = 0; i < 16; i++) {
+          const y = 1 - (i / 15) * 2, r = Math.sqrt(1 - y * y), a = i * 2.399, d = new T.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+          const c = mk(new T.ConeGeometry(0.16, 0.55, 5), G(0xb6ff7a, 2)); c.position.copy(d).multiplyScalar(1.15); c.quaternion.setFromUnitVectors(up, d); g.add(c);
+        }
+        return g;
+      }
+      function makeHouse(hex) {
+        const g = new T.Group();
+        g.add(mk(new T.BoxGeometry(1.3, 1.0, 1.1), M(hex), 0, 0.5, 0));
+        const roof = mk(new T.ConeGeometry(1.1, 0.8, 4), M(0x5b2c2c), 0, 1.4, 0); roof.rotation.y = Math.PI / 4; g.add(roof);
+        const win = mk(new T.PlaneGeometry(0.3, 0.3), G(0xffc24a, 1.8), 0, 0.6, 0.56); g.add(win);
+        g.userData = { win };
+        return g;
+      }
+
+      /* ---------- callouts (1-4 word camera-facing plaques) ---------- */
+      const CALL = [];
+      function callout(label, grp, p, t0, t1, o) {
+        o = o || {};
+        const fs = Math.min(96, Math.floor(880 / (label.length * 0.64)));
+        const m = S.makePlaque(label, { texWidth: 1024, texHeight: 256, width: 3, height: 0.75, fontSize: fs, bg: o.bg || "#0B1326", fg: o.fg || "#F8FAFC", border: o.border || "#FBBF24" });
+        m.material.depthTest = false; m.material.fog = false; m.renderOrder = 10; m.visible = false;
+        scene.add(m);
+        CALL.push({ m, base: new T.Vector3(p[0] + grp.position.x, p[1], p[2]), t0, t1, frac: o.frac || 0.72 });
+      }
+      U.push((t) => {
+        CALL.forEach((c) => {
+          const s = sm(c.t0, c.t0 + 0.25, t) * (1 - sm(c.t1 - 0.25, c.t1, t));
+          c.m.visible = s > 0.01;
+          if (!c.m.visible) return;
+          const d = cam.position.distanceTo(c.base), vw = 2 * d * Math.tan(T.MathUtils.degToRad(cam.fov / 2)) * (S.W / S.H);
+          const over = 1 + 0.1 * Math.sin(clamp01((t - c.t0) / 0.4) * Math.PI);
+          c.m.scale.setScalar(Math.max(0.001, s * over * c.frac * vw / 3));
+          c.m.position.copy(c.base); c.m.position.y += 0.05 * Math.sin(t * 2.4);
+          c.m.quaternion.copy(cam.quaternion);
+          S.clampAboveCaptions(c.m);
+        });
+      });
+
+      /* ================= ACT A: the hook (0 - 7.04) ================= */
+      plaza(A, 0x3b3350, 13);
+      const catA = makeCat(0x0d0d12, 0x9dff4f, 1.5); catA.position.set(0.3, 0, 0.4); catA.rotation.y = 0.15; A.add(catA);
+      const popeA = makePope(); popeA.position.set(-1.9, 0, -2.4); popeA.rotation.y = 0.55; A.add(popeA);
+      const virus = makeVirus(); virus.position.set(0, 4.4, -6.5); A.add(virus);
+      const virusLight = light("point", 0x7dff5a, 0, ACT_X[0], 4.4, -5, 28);
+      const tVir = at("pandemics", 5.7) - 0.7;
+      U.push((t) => {
+        catLife(catA, t, 0.4);
+        const k = sm(tVir, tVir + 1.3, t);
+        virus.scale.setScalar(Math.max(0.001, 2.2 * k)); virus.rotation.y = t * 0.8; virus.rotation.x = t * 0.35;
+        virus.position.y = 3.6 + 0.9 * k;
+        virusLight.intensity = 3.2 * k;
+        const arm = sm(at("accidentally", 4.4), at("accidentally", 4.4) + 0.9, t);
+        popeA.userData.armR.rotation.z = -0.25 - 1.1 * arm; popeA.userData.armL.rotation.z = 0.25 + 0.9 * arm;
+        popeA.position.y = 0.06 * Math.abs(Math.sin(t * 5)) * arm;
+      });
+      callout("HOUSE CATS", A, [0.3, 2.2, 1.45], at("house", 2.5) - 0.1, 3.75, { frac: 0.62 });
+      callout("POPE vs CATS", A, [-0.6, 3.9, -1.6], 4.1, tVir + 0.9, { border: "#38BDF8" });
+      callout("PANDEMIC", A, [0, 6.6, -6.5], tVir + 0.9, 7.0, { bg: "#0F2A12", border: "#7DFF5A" });
+
+      /* ================= ACT B: the decree (7.04 - 18.47) ================= */
+      plaza(B, 0x40304f, 13);
+      const dais = mk(new T.CylinderGeometry(2.2, 2.6, 0.5, 10), M(0x7a6a8a), 0, 0.25, -3); B.add(dais);
+      B.add(mk(new T.CylinderGeometry(1.4, 1.7, 0.3, 10), M(0x948aa5), 0, 0.65, -3));
+      [-1, 1].forEach((s) => {
+        B.add(mk(new T.BoxGeometry(0.9, 3.2, 0.06), M(0xa3182b), s * 2.9, 2.8, -5.4));
+        B.add(mk(new T.CylinderGeometry(0.06, 0.06, 4.6, 5), M(0xf2b01e, { metalness: 0.6 }), s * 2.9, 2.3, -5.45));
+      });
+      const popeB = makePope(); popeB.position.set(0, 0.8, -3); B.add(popeB);
+      const staff = new T.Group(); staff.position.set(0.95, 0.8, -2.7);
+      staff.add(mk(new T.CylinderGeometry(0.04, 0.04, 2.6, 5), M(0xf2b01e, { metalness: 0.6 }), 0, 1.3, 0));
+      staff.add(mk(new T.BoxGeometry(0.1, 0.5, 0.1), M(0xf2b01e, { metalness: 0.6 }), 0, 2.75, 0));
+      staff.add(mk(new T.BoxGeometry(0.34, 0.1, 0.1), M(0xf2b01e, { metalness: 0.6 }), 0, 2.85, 0)); B.add(staff);
+      const scroll = mk(new T.CylinderGeometry(0.1, 0.1, 0.7, 8), M(0xf5e6c0), 0, -0.9, 0.05); scroll.rotation.z = Math.PI / 2; popeB.userData.armR.add(scroll);
+      const catPos = [[-1.6, 0.6], [1.4, 0.2], [-0.5, 1.9], [0.9, 2.6], [-1.8, 3.2]];
+      const catsB = catPos.map((p, i) => { const c = makeCat(0x0d0d12, 0x9dff4f, 0.9); c.position.set(p[0], 0, p[1]); c.rotation.y = Math.PI + (i % 2 ? 0.2 : -0.2); B.add(c); return c; });
+      const smoke = []; for (let i = 0; i < 16; i++) { const s = mk(new T.IcosahedronGeometry(0.22, 0), FX(0xa855f7, 0.4), 0, 0, 0); s.visible = false; B.add(s); smoke.push({ s, ph: R(), ox: (R() - 0.5) * 3.4, oz: R() * 3.4 }); }
+      const folk = [0x2f6f9f, 0x9f4f2f, 0x4f8f4f, 0x8f4f8f].map((h, i) => { const f = makeFolk(h, true); f.rotation.y = -Math.PI / 2; f.visible = false; B.add(f); return f; });
+      const puffs = catsB.map(() => [0, 1, 2].map(() => { const p = mk(new T.IcosahedronGeometry(0.4, 0), FX(0xe5e7eb, 0.6)); p.visible = false; B.add(p); return p; }));
+      const tDecl = at("declared", 10.4), tMagic = at("dark magic", 13.9), tFolk = at("townsfolk", 15.3), tWipe = at("wipe", 16.5);
+      const eG = new T.Color(0x9dff4f).multiplyScalar(2.8), eR = new T.Color(0xff2a2a).multiplyScalar(3.2);
+      U.push((t) => {
+        const raise = sm(tDecl - 0.4, tDecl + 0.5, t);
+        popeB.userData.armR.rotation.z = -0.2 - 2.4 * raise; popeB.userData.armL.rotation.z = 0.2 + 0.4 * raise;
+        popeB.userData.head.rotation.x = -0.15 * raise; scroll.visible = raise > 0.05;
+        const red = sm(tMagic - 0.6, tMagic + 0.4, t);
+        catsB.forEach((c, i) => {
+          catLife(c, t, i * 0.7);
+          c.userData.eyes.forEach((e) => { e.material.color.copy(eG).lerp(eR, red); });
+          const tp = tWipe + i * 0.22, u = clamp01((t - tp) / 0.35);
+          c.scale.setScalar(Math.max(0.001, 0.9 * (1 - sm(0, 1, u))));
+          c.position.y = 1.1 * Math.sin(Math.PI * u);
+          puffs[i].forEach((p, k) => {
+            const uu = clamp01((t - tp - 0.12) / 0.7);
+            p.visible = uu > 0 && uu < 1;
+            p.position.set(catPos[i][0] + (k - 1) * 0.35 * uu, 0.6 + 0.8 * uu + k * 0.15, catPos[i][1]);
+            p.scale.setScalar(0.3 + 1.6 * uu); p.material.opacity = 0.6 * (1 - uu);
+          });
+        });
+        smoke.forEach((o) => {
+          const on = sm(tMagic - 0.4, tMagic + 0.3, t) * (1 - sm(tWipe + 0.4, tWipe + 1.2, t)), v = (t * 0.55 + o.ph * 2.5) % 2.5;
+          o.s.visible = on > 0.02; o.s.position.set(o.ox, 0.9 + v, o.oz); o.s.scale.setScalar(Math.max(0.001, on * (1 - v / 2.5) * 1.4));
+        });
+        folk.forEach((f, i) => {
+          const u = sm(tFolk - 0.1 + i * 0.12, tFolk + 1.5 + i * 0.12, t);
+          f.visible = u > 0.01 && t < tWipe + 3;
+          f.position.set(8 - u * (5.6 - i * 0.7), 0.1 * Math.abs(Math.sin(t * 9 + i)) * (u < 1 ? 1 : 0), 1.4 + i * 0.75);
+          if (f.userData.flame) f.userData.flame.scale.set(1 + 0.15 * Math.sin(t * 20 + i), 1.4 + 0.25 * Math.sin(t * 17 + i * 2), 1);
+        });
+      });
+      light("point", 0xa855f7, 1.6, ACT_X[1], 3.2, 1.5, 22);
+      callout("GREGORY IX", B, [0, 4.5, -3], at("Gregory", 9.4) - 0.1, 11.6);
+      callout("DARK MAGIC", B, [0, 3.0, 1.6], tMagic, tFolk + 0.4, { bg: "#2A0B3F", border: "#C084FC" });
+      callout("NO MORE CATS", B, [0, 3.0, 2.0], tWipe + 1.4, 18.4, { border: "#F87171" });
+
+      /* ================= ACT C: rat block party (18.47 - 30.86) ================= */
+      plaza(C, 0x4a3560, 13);
+      const post = mk(new T.CylinderGeometry(0.08, 0.1, 3.0, 6), M(0x4b4466), 0, 1.5, -0.2); C.add(post);
+      const cushion = mk(new T.CylinderGeometry(0.55, 0.6, 0.16, 10), M(0xb91c1c), 0, 0.08, 0.7); C.add(cushion);
+      C.add(mk(new T.SphereGeometry(0.08, 6, 5), M(0xf2b01e), 0.55, 0.12, 0.7));
+      const lamp = mk(new T.SphereGeometry(0.2, 8, 6), G(0xffd27a, 1.8), 0, 3.1, -0.2); C.add(lamp);
+      const peek = makeRat(true, 0xff4fa3); peek.position.set(1.5, -0.8, -0.9); peek.rotation.y = -0.5; C.add(peek);
+      const tPeek = 22.4, tReveal = at("block party", 27.2) - 0.6;
+      const rings = [[2.2, 6], [3.6, 8], [5.0, 10]], hatCols = [0xff4fa3, 0x38bdf8, 0xfacc15, 0x34d399, 0xa78bfa];
+      const dancers = []; rings.forEach((rg, ri) => { for (let i = 0; i < rg[1]; i++) { const r = makeRat(true, hatCols[(i + ri) % 5]); r.visible = false; C.add(r); dancers.push({ r, rad: rg[0], a0: (i / rg[1]) * Math.PI * 2, ri, i }); } });
+      const disco = mk(new T.IcosahedronGeometry(0.6, 1), S.materials.chromeMirror(), 0, 6, 0); C.add(disco);
+      const conf = []; for (let i = 0; i < 50; i++) { const c = mk(new T.BoxGeometry(0.12, 0.02, 0.08), G([0xff4fa3, 0x38bdf8, 0xfacc15, 0x34d399][i % 4], 1.6), 0, 0, 0); c.visible = false; C.add(c); conf.push({ c, x: (R() - 0.5) * 9, z: (R() - 0.5) * 9, ph: R() }); }
+      const pl1 = light("point", 0xff4fa3, 0, ACT_X[2], 3, 0, 24), pl2 = light("point", 0x38bdf8, 0, ACT_X[2], 3, 0, 24);
+      U.push((t) => {
+        const up = sm(tPeek, tPeek + 0.5, t);
+        peek.position.y = -0.8 + 0.8 * up * (1 - sm(tReveal - 0.2, tReveal + 0.3, t)); peek.visible = t < tReveal + 0.4; peek.rotation.z = 0.08 * Math.sin(t * 8) * up;
+        lamp.scale.setScalar(1 + 0.06 * Math.sin(t * 3));
+        const rv = (t - tReveal);
+        disco.position.y = 6 - 2.5 * sm(tReveal, tReveal + 1.2, t); disco.rotation.y = t * 1.4;
+        pl1.intensity = pl2.intensity = 4 * sm(tReveal, tReveal + 0.8, t);
+        pl1.position.set(ACT_X[2] + Math.cos(t * 2.2) * 3.5, 3, Math.sin(t * 2.2) * 3.5); pl2.position.set(ACT_X[2] + Math.cos(t * 2.2 + 3.14) * 3.5, 3, Math.sin(t * 2.2 + 3.14) * 3.5);
+        dancers.forEach((d, k) => {
+          const u = clamp01((rv - 0.1 - k * 0.04) / 0.3);
+          d.r.visible = u > 0; d.r.scale.setScalar(Math.max(0.001, u));
+          const a = d.a0 + t * (d.ri % 2 ? -0.5 : 0.5);
+          d.r.position.set(Math.cos(a) * d.rad, 0.22 * Math.abs(Math.sin(t * 7 + k)), Math.sin(a) * d.rad);
+          d.r.rotation.y = -a + (d.ri % 2 ? -Math.PI / 2 : Math.PI / 2);
+        });
+        conf.forEach((o) => {
+          const v = (t * 1.3 + o.ph * 6) % 6, on = rv > 0.4;
+          o.c.visible = on; o.c.position.set(o.x, 6 - v, o.z); o.c.rotation.set(t * 3 + o.ph * 9, t * 2, 0);
+        });
+      });
+      callout("NO CATS", C, [0, 2.2, 0.7], 19.0, 21.6, { border: "#F87171" });
+      callout("RAT PARTY", C, [0, 3.4, 0], at("rat", 23.3) + 0.2, tReveal + 3.0, { bg: "#3B0A2E", border: "#FF4FA3" });
+      callout("14TH CENTURY", C, [0, 6.6, 0], at("fourteenth", 28.9), 30.8, { border: "#FACC15" });
+
+      /* ================= ACT D: fleas and plague (30.86 - 37.85) ================= */
+      const floorD = mk(new T.CircleGeometry(26, 28), M(0x1d3a2d), 0, 0, 0); floorD.rotation.x = -Math.PI / 2; D.add(floorD);
+      const houses = [-3.6, -1.8, 0, 1.8, 3.6].map((x, i) => { const h = makeHouse([0x6b5b4d, 0x5e4f6b, 0x6b4d4d][i % 3]); h.position.set(x, 0, -8 - (i % 2) * 1.2); D.add(h); return h; });
+      const ratsD = []; for (let i = 0; i < 10; i++) { const r = makeRat(false); r.rotation.y = Math.PI; r.visible = false; D.add(r); ratsD.push({ r, x: (i % 5 - 2) * 0.9, ph: i * 1.1 }); }
+      const fleas = []; for (let i = 0; i < 40; i++) { const f = mk(new T.SphereGeometry(0.06, 5, 4), G(0x7dff5a, 3)); f.visible = false; D.add(f); fleas.push({ f, k: i % 10, a: R() * 6.28, rr: 0.3 + R() * 0.5 }); }
+      const grid = []; const ghostOrder = Array.from({ length: 20 }, (_, i) => i).sort(() => R() - 0.5).slice(0, 10);
+      for (let c = 0; c < 4; c++) for (let r = 0; r < 5; r++) {
+        const idx = r * 4 + c, f = makeFolk([0x2f6f9f, 0x9f4f2f, 0x4f8f4f, 0x8f4f8f][(c + r) % 4], false);
+        f.traverse((o) => { if (o.material) o.material = o.material.clone(); });
+        f.position.set(-1.7 + c * 1.15, 0, 15 + r * 1.0); f.scale.setScalar(0.7); f.visible = false; D.add(f);
+        grid.push({ f, idx, ghost: ghostOrder.indexOf(idx) });
+      }
+      const gLight = light("point", 0x7dff5a, 0, ACT_X[3], 3, 2, 26);
+      const tFlea = at("fleas", 32.2), tDeath = at("Black Death", 33.9), tHalf = at("nearly", 35.6), tGrid = 34.9;
+      const grey = new T.Color(0x555a60);
+      U.push((t) => {
+        gLight.intensity = 2.5 * sm(tFlea, tFlea + 0.8, t);
+        ratsD.forEach((o) => {
+          const z = 10 - (((t - 30.86) * 3.6 + o.ph) % 16);
+          o.r.visible = t < tGrid; o.r.position.set(o.x, 0.12 * Math.abs(Math.sin(t * 12 + o.ph)), z);
+        });
+        fleas.forEach((o) => {
+          const rt = ratsD[o.k], a = o.a + t * 5, on = sm(tFlea, tFlea + 0.6, t);
+          o.f.visible = on > 0.01 && t < tGrid;
+          o.f.position.set(rt.r.position.x + Math.cos(a) * o.rr, 0.5 + 0.3 * Math.sin(a * 1.3), rt.r.position.z + Math.sin(a) * o.rr);
+          o.f.scale.setScalar(Math.max(0.001, on));
+        });
+        const sick = sm(tDeath - 0.2, tDeath + 0.8, t);
+        houses.forEach((h) => { h.userData.win.material.color.set(0xffc24a).multiplyScalar(1.8).lerp(new T.Color(0x7dff5a).multiplyScalar(2.6), sick); });
+        const flash = Math.exp(-Math.max(0, t - tDeath) * 3) * (t >= tDeath ? 1 : 0);
+        S.bloom.params.bloomStrength = 0.5 + 1.1 * flash;
+        grid.forEach((g) => {
+          const v = sm(tGrid, tGrid + 0.4, t); g.f.visible = v > 0.01 && t >= tGrid - 0.05;
+          const gt = tHalf + 0.15 + (g.ghost >= 0 ? g.ghost * 0.17 : 0), u = g.ghost >= 0 ? sm(gt, gt + 0.5, t) : 0;
+          g.f.scale.set(0.7, Math.max(0.05, 0.7 * (1 - 0.85 * u)), 0.7); g.f.position.y = -0.25 * u;
+          g.f.children[0].material.color.set(0x2f6f9f).lerp(grey, u);
+        });
+      });
+      callout("INFECTED FLEAS", D, [0, 2.6, 6], tFlea - 0.1, tDeath - 0.2, { bg: "#0F2A12", border: "#7DFF5A" });
+      callout("BLACK DEATH", D, [0, 3.2, -1], tDeath, tGrid - 0.1, { bg: "#0F2A12", border: "#7DFF5A" });
+      callout("NEARLY HALF", D, [0, 1.8, 17], tHalf - 0.1, 37.8, { bg: "#2A0B0B", border: "#F87171" });
+
+      /* ================= ACT E: the lesson (37.85 - 47.31) ================= */
+      plaza(E, 0x6b4f7a, 13);
+      E.add(mk(new T.BoxGeometry(2.4, 0.5, 1.8), M(0x7a1f2b), 0, 0.25, -1.1));
+      E.add(mk(new T.BoxGeometry(2.4, 3.2, 0.4), M(0x7a1f2b), 0, 1.6, -2.0));
+      [-1, 1].forEach((s) => E.add(mk(new T.BoxGeometry(0.3, 1.1, 1.6), M(0xf2b01e, { metalness: 0.6 }), s * 1.3, 0.55, -1.1)));
+      const king = makeCat(0x0d0d12, 0xffb52e, 2.0); king.position.set(0, 0.55, -1.0); E.add(king);
+      const crown = mk(new T.ConeGeometry(0.4, 0.45, 5), M(0xf2b01e, { metalness: 0.7 }), 0, 1.0 + 0.45, 0.7); king.userData.head.add(crown); crown.position.set(0, 0.5, 0);
+      const popeE = makePope(); popeE.scale.setScalar(0.6); popeE.position.set(-1.7, 0, 1.4); popeE.rotation.y = 0.5; E.add(popeE);
+      const sweat = mk(new T.ConeGeometry(0.08, 0.18, 5), G(0x60a5fa, 1.6), -2.0, 1.5, 1.7); E.add(sweat);
+      const book = mk(new T.BoxGeometry(1.4, 0.16, 1.0), M(0x5b3a1e), 1.8, 0.4, 1.4); book.rotation.y = -0.4; E.add(book);
+      const pages = mk(new T.BoxGeometry(1.3, 0.05, 0.9), M(0xf5e6c0), 1.8, 0.5, 1.4); pages.rotation.y = -0.4; E.add(pages);
+      const ratsE = [0, 1, 2].map((i) => { const r = makeRat(true, hatCols[i]); r.position.set(1.4 + i * 0.55, 0, 2.6 - i * 0.2); r.rotation.y = Math.PI + 0.3; E.add(r); return r; });
+      const spot = new T.SpotLight(0xfff2cc, 0, 30, 0.38, 0.5, 1); spot.position.set(ACT_X[4], 9, 4); spot.target.position.set(ACT_X[4], 2.4, -1); scene.add(spot, spot.target);
+      light("point", 0xffb86b, 1.2, ACT_X[4], 4, 5, 26);
+      const tUlt = at("ultimate", 44.2), tNever = at("never", 45.9), tFolkE = at("exaggerated", 41.7);
+      const eAmber = new T.Color(0xffb52e);
+      U.push((t) => {
+        catLife(king, t, 1.3);
+        king.userData.eyes.forEach((e) => { e.material.color.copy(eAmber).multiplyScalar(2.8 + 3.5 * sm(tNever - 0.2, tNever + 0.3, t)); });
+        popeE.userData.armL.rotation.z = 0.5 + 0.2 * Math.sin(t * 9); popeE.userData.armR.rotation.z = -0.5 - 0.2 * Math.sin(t * 9 + 1);
+        sweat.position.y = 1.5 - ((t * 1.2) % 1) * 0.5; sweat.scale.setScalar(Math.max(0.01, 1 - ((t * 1.2) % 1)));
+        ratsE.forEach((r, i) => { r.position.y = 0.1 * Math.abs(Math.sin(t * 4 + i)); });
+        spot.intensity = 5 * sm(tUlt - 0.3, tUlt + 0.7, t);
+      });
+      callout("MOSTLY FOLKLORE", E, [1.8, 2.3, 1.4], tFolkE - 0.1, 43.0, { border: "#C084FC" });
+      callout("NEVER MESS WITH CATS", E, [0, 5.4, 0], tNever, 47.3, { bg: "#2A1B05", border: "#FFB52E", frac: 0.78 });
+
+      /* ---------- mood, visibility, camera ---------- */
+      const pal = [0x14102a, 0x2a1230, 0x2a1646, 0x08281d, 0x3a2550].map(lin);
+      const bgTmp = new T.Color();
+      U.push((t) => {
+        let i = 0; while (i < 4 && t >= SPAN[i][1]) i++;
+        bgTmp.copy(pal[i]); if (i < 4) bgTmp.lerp(pal[i + 1], sm(SPAN[i][1] - 0.6, SPAN[i][1], t));
+        scene.background.copy(bgTmp); if (scene.fog) scene.fog.color.copy(bgTmp);
+        acts.forEach((g, k) => { g.visible = t > SPAN[k][0] - 1.8 && t < SPAN[k][1] + 1.8; });
+      });
+      S.onTick((t) => U.forEach((f) => f(t)));
+
+      const K = (t, p, tg, fov, roll) => ({ t, pos: p, target: tg, fov, roll: roll || 0 });
+      const x = ACT_X;
+      S.setCameraPath([
+        /* A */
+        K(0.0, [x[0] + 0.3, 1.55, 4.0], [x[0] + 0.3, 1.45, 1.45], 38),
+        K(3.5, [x[0] + 0.3, 1.6, 3.6], [x[0] + 0.3, 1.45, 1.45], 34, 0.02),
+        K(4.6, [x[0] + 1.2, 2.3, 7.4], [x[0] - 0.7, 1.3, -1.0], 48),
+        K(6.8, [x[0] + 0.4, 2.7, 8.2], [x[0] - 0.2, 2.4, -2.6], 52),
+        /* B */
+        K(7.5, [x[1] + 0.5, 0.8, 2.2], [x[1], 2.0, -3], 50),
+        K(10.6, [x[1] + 1.2, 1.4, 3.6], [x[1], 2.1, -3], 46),
+        K(12.2, [x[1] + 1.0, 1.7, 6.2], [x[1], 0.9, 1.0], 50),
+        K(14.8, [x[1] - 1.5, 2.4, 6.4], [x[1], 0.7, 1.5], 48),
+        K(15.8, [x[1] + 3.6, 1.5, 7.0], [x[1] + 1.0, 0.9, 2.0], 50),
+        K(18.0, [x[1] + 0.5, 3.6, 7.8], [x[1], 0.5, 2.0], 52),
+        /* C */
+        K(19.0, [x[2] + 3.0, 1.5, 6.0], [x[2], 0.7, 0.3], 46),
+        K(22.0, [x[2] + 1.4, 1.2, 3.4], [x[2] + 0.4, 0.7, 0.3], 42),
+        K(22.9, [x[2] + 1.6, 1.0, 2.4], [x[2] + 1.3, 0.5, -0.8], 36),
+        K(25.5, [x[2] + 1.0, 1.8, 4.6], [x[2], 0.8, 0.0], 46),
+        K(27.4, [x[2], 4.6, 9.4], [x[2], 1.4, 0], 56),
+        K(30.4, [x[2] - 1.0, 5.8, 7.2], [x[2], 1.0, 0], 56),
+        /* D */
+        K(31.2, [x[3] + 0.8, 1.0, 7.5], [x[3], 0.6, 3.0], 52),
+        K(33.2, [x[3], 2.2, 3.0], [x[3], 1.5, -6.0], 50),
+        K(34.5, [x[3], 3.2, 0.0], [x[3], 1.8, -8.0], 54),
+        K(35.2, [x[3], 10.0, 18.5], [x[3], 0, 16.5], 44),
+        K(37.6, [x[3], 9.2, 19.6], [x[3], 0, 16.8], 42),
+        /* E */
+        K(38.2, [x[4] + 3.2, 2.4, 7.5], [x[4], 1.2, 0], 50),
+        K(41.0, [x[4] - 2.4, 2.2, 6.2], [x[4] - 0.5, 1.0, 0.4], 50),
+        K(43.4, [x[4] + 0.8, 2.4, 6.4], [x[4], 2.2, 0], 44),
+        K(45.6, [x[4] + 0.1, 2.6, 4.8], [x[4], 2.5, 0.5], 38),
+        K(47.31, [x[4], 2.55, 3.4], [x[4], 2.5, 0.5], 30),
+      ]);
+      S.finalize();
+    </script>
+  </div>
+</template>
