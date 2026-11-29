@@ -1,0 +1,486 @@
+<template id="world-tpl">
+  <div data-composition-id="world-comp" data-width="1080" data-height="1920" data-duration="42.84">
+<link rel="stylesheet" href="../assets/stage.css"><script src="../assets/media/gsap.min.js"></script><script src="../assets/explainer-data.js"></script><script src="../assets/stage.js"></script><script src="../assets/three.min.js"></script><script src="../assets/studio3d.js"></script>
+    <canvas id="webgl" width="1080" height="1920" data-layout-allow-overflow style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+    <script>
+      /* THE PHONE THAT KEPT TEXTING FROM AN EMPTY HOUSE
+         One continuous 3D take, 9:16. World units are metres.
+         Layout (top view): bedroom x -6.3..-1.3, z -7..-2 (closet in the west wall, doorway in the east wall at z -4);
+         hallway x -1.3..1.3, z -16..4 (front door z +4, back door z -16). */
+      const T = THREE;
+      const DUR = 42.84;
+      const studio = Studio3D.create("world-comp", "#webgl", { background: 0x03050a, fogDensity: 0.04, fov: 38, drift: false });
+      const scene = studio.scene, camera = studio.camera;
+      scene.environment = null;
+      const clamp = studio.clamp, lerp = studio.lerp, ss = studio.smoothstep, sss = studio.smootherstep;
+      const sc = (id) => studio.sceneInfo(id);
+      const cue = (id, w, off) => studio.cue(id, w, off);
+      const FONT = "'Ftitle', -apple-system, 'Segoe UI', Roboto, Arial, sans-serif";
+      function hash(n) { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+
+      /* ---------- story clock: every beat hangs off a spoken word ---------- */
+      const tEvery = cue("s02", "every", 0.05);
+      const tMsg = cue("s02", "not", 6.9);
+      const tPrank = cue("s03", "prank", 4.2);
+      const tSpoof = cue("s03", "spoofing", 5.7);
+      const tSwitch = Math.max(19.8, cue("s03", "switch", 9.2));
+      const tLampOff = tSwitch + 0.16;
+      const tGasp = sc("s04").start + 0.12;
+      const tPhoto = Math.max(tLampOff + 1.6, cue("s04", "lit", 2.0));
+      const tNewPhoto = cue("s04", "photo", 3.4);
+      const tCloset = cue("s05", "closet", 1.9);
+      const tTyped = cue("s06", "thank", 1.1);
+      const tBolt = sc("s07").start + 1.2;
+      const tPolice = Math.max(sc("s07").start + 1.8, cue("s07", "police", 3.4));
+      const tMuddy = cue("s07", "muddy", 4.5);
+      const tBack = cue("s07", "back", 6.2);
+      const tF0 = Math.max(tMuddy - 0.25, sc("s07").start + 3.4);
+      const tF1 = Math.max(tBack + 0.5, tF0 + 2.2);
+      const tNowhere = cue("s08", "nowhere", 0.15);
+      const tChat = Math.max(tEvery - 0.1, 3.2);
+
+      /* ---------- materials ---------- */
+      const C = (hex) => new T.Color(hex).convertSRGBToLinear();
+      const mat = (hex, rough, metal) => new T.MeshStandardMaterial({ color: C(hex), roughness: rough === undefined ? 0.92 : rough, metalness: metal || 0, flatShading: true });
+      const M = {
+        wall: mat(0x8793b0), wall2: mat(0x717d9a), floor: mat(0x9a8a78, 1.0), ceil: mat(0x4a5266),
+        trim: mat(0x1d212b), wood: mat(0x3a2c25), door: mat(0x2b1c14), dark: mat(0x080a10, 1),
+        door2: mat(0x7a5640), bed: mat(0x34293a), mattress: mat(0xc8c0d6), blanket: mat(0x4b5d8a), pillow: mat(0xe3deee),
+        plate: mat(0xeae7dc, 0.5), mud: new T.MeshStandardMaterial({ color: C(0x241206), roughness: 1.0, flatShading: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+        phone: mat(0x14161b, 0.35, 0.6), frame: mat(0x15171d), clothes: mat(0x161a28)
+      };
+      function box(w, h, d, m, x, y, z, parent) {
+        const mesh = new T.Mesh(new T.BoxGeometry(w, h, d), m);
+        mesh.position.set(x, y, z);
+        (parent || scene).add(mesh);
+        return mesh;
+      }
+
+      /* ---------- house shell ---------- */
+      const H = 2.8;
+      box(2.6, 0.1, 20, M.floor, 0, -0.05, -6);                 // hallway floor
+      box(2.6, 0.1, 20, M.ceil, 0, H + 0.05, -6);               // hallway ceiling
+      box(5.0, 0.1, 5.0, M.floor, -3.8, -0.05, -4.5);           // bedroom floor
+      box(5.0, 0.1, 5.0, M.ceil, -3.8, H + 0.05, -4.5);         // bedroom ceiling
+      box(0.12, H, 20, M.wall, 1.36, H / 2, -6);                // hallway east wall
+      box(0.12, H, 11.4, M.wall2, -1.36, H / 2, -10.3);         // hallway west wall (north part)
+      box(0.12, H, 7.4, M.wall2, -1.36, H / 2, 0.3);            // hallway west wall (south part)
+      box(0.12, 0.6, 1.2, M.wall2, -1.36, 2.5, -4.0);           // lintel over bedroom doorway
+      box(0.12, H, 2.4, M.wall, -6.36, H / 2, -5.8);            // bedroom west wall (north of closet)
+      box(0.12, H, 1.4, M.wall, -6.36, H / 2, -2.7);            // bedroom west wall (south of closet)
+      box(0.12, 0.6, 1.2, M.wall, -6.36, 2.5, -4.0);            // lintel over closet
+      box(5.12, H, 0.12, M.wall, -3.8, H / 2, -7.06);           // bedroom north wall
+      box(5.12, H, 0.12, M.wall, -3.8, H / 2, -1.94);           // bedroom south wall
+      box(2.6, H, 0.12, M.wall2, 0, H / 2, -16.06);             // back wall
+      box(0.75, H, 0.12, M.wall2, -0.925, H / 2, 4.06);         // front wall left
+      box(0.75, H, 0.12, M.wall2, 0.925, H / 2, 4.06);          // front wall right
+      box(1.1, 0.7, 0.12, M.wall2, 0, 2.45, 4.06);              // front wall over door
+      box(0.05, 0.12, 20, M.trim, 1.27, 0.06, -6);              // baseboards
+      box(0.05, 0.12, 11.4, M.trim, -1.27, 0.06, -10.3);
+      box(0.05, 0.12, 7.4, M.trim, -1.27, 0.06, 0.3);
+
+      // hallway doors and pictures (depth cues)
+      [-1.0, -8.5].forEach((z) => { box(0.06, 2.0, 0.9, M.door, 1.28, 1.0, z); box(0.07, 0.04, 0.04, new T.MeshBasicMaterial({ color: C(0xd9b45a) }), 1.24, 1.0, z + 0.32); });
+      [[1.28, 2.2], [1.28, -5.0], [1.28, -11.5]].forEach((p) => {
+        box(0.04, 0.55, 0.42, M.frame, p[0], 1.6, p[1]);
+        box(0.01, 0.43, 0.30, mat(0x2a3b5c, 0.8), p[0] - 0.025, 1.6, p[1]);
+      });
+      [[-1.28, 1.6], [-1.28, -10.5]].forEach((p) => {
+        box(0.04, 0.55, 0.42, M.frame, p[0], 1.6, p[1]);
+        box(0.01, 0.43, 0.30, mat(0x33405e, 0.8), p[0] + 0.025, 1.6, p[1]);
+      });
+
+      /* ---------- front door (swings open when she bolts) and back door ---------- */
+      const frontPivot = new T.Group();
+      frontPivot.position.set(-0.55, 0, 3.97);
+      scene.add(frontPivot);
+      box(1.1, 2.1, 0.07, M.door, 0.55, 1.05, 0, frontPivot);
+      const outsideGlow = new T.Mesh(new T.PlaneGeometry(7, 3.4), new T.MeshBasicMaterial({ color: 0x000000 }));
+      outsideGlow.position.set(0, 1.5, 6.2);
+      outsideGlow.rotation.y = Math.PI;
+      scene.add(outsideGlow);
+
+      box(1.1, 2.1, 0.08, M.door, 0, 1.05, -15.94);
+      const backWin = new T.Mesh(new T.PlaneGeometry(0.46, 0.46), new T.MeshBasicMaterial({ color: 0x000000 }));
+      backWin.position.set(0, 1.62, -15.895);
+      scene.add(backWin);
+      box(0.07, 0.07, 0.07, new T.MeshBasicMaterial({ color: C(0xe8c26a) }), 0.38, 1.0, -15.88);
+
+      /* ---------- hallway lamp + light switch ---------- */
+      const lampBulb = new T.Mesh(new T.SphereGeometry(0.12, 10, 8), new T.MeshBasicMaterial({ color: 0xffffff }));
+      lampBulb.position.set(0, 2.5, -3.0);
+      scene.add(lampBulb);
+      const lampShade = new T.Mesh(new T.ConeGeometry(0.3, 0.24, 10, 1, true), new T.MeshStandardMaterial({ color: C(0x20242e), roughness: 0.9, side: T.DoubleSide, flatShading: true }));
+      lampShade.position.set(0, 2.6, -3.0);
+      scene.add(lampShade);
+      box(0.02, 0.3, 0.02, M.trim, 0, 2.75, -3.0);
+      const lampLights = [
+        new T.PointLight(0xffb866, 0, 11, 1.4), new T.PointLight(0xffc780, 0, 9, 1.5), new T.PointLight(0xffc780, 0, 9, 1.5)
+      ];
+      lampLights[0].position.set(0, 2.3, -3.0);
+      lampLights[1].position.set(0, 2.3, 1.6);
+      lampLights[2].position.set(0, 2.3, -10);
+      lampLights.forEach((l) => scene.add(l));
+      box(0.012, 0.15, 0.095, M.plate, -1.289, 1.35, -2.5);
+      const toggle = box(0.02, 0.05, 0.025, M.plate, -1.274, 1.378, -2.5);
+
+      /* ---------- bedroom: bed, nightstand, closet ---------- */
+      box(1.6, 0.35, 2.0, M.bed, -4.6, 0.18, -6.0);
+      box(1.5, 0.2, 1.9, M.mattress, -4.6, 0.45, -6.0);
+      box(0.6, 0.12, 0.35, M.pillow, -4.6, 0.61, -6.7);
+      box(1.52, 0.08, 1.1, M.blanket, -4.6, 0.58, -5.5);
+      box(0.5, 0.55, 0.45, M.wood, -5.95, 0.275, -6.5);        // nightstand
+
+      // closet interior (dark) and louvred door
+      box(0.1, 2.2, 1.2, M.dark, -7.25, 1.1, -4.0);
+      box(0.9, 2.2, 0.1, M.dark, -6.75, 1.1, -4.65);
+      box(0.9, 2.2, 0.1, M.dark, -6.75, 1.1, -3.35);
+      box(0.9, 0.1, 1.2, M.dark, -6.75, 2.25, -4.0);
+      box(0.9, 0.1, 1.2, M.dark, -6.75, -0.05, -4.0);
+      [-4.25, -3.95, -3.7].forEach((z) => box(0.06, 1.3, 0.28, M.clothes, -6.95, 1.5, z));
+      const closetDoor = new T.Group();
+      closetDoor.position.set(-6.33, 0, -4.0);
+      scene.add(closetDoor);
+      for (let i = 0; i < 14; i++) {
+        const slat = box(0.05, 0.13, 1.14, M.door2, 0, 0.18 + i * 0.145, 0, closetDoor);
+        slat.rotation.z = 0.75;
+      }
+      box(0.07, 2.2, 0.07, M.trim, 0, 1.1, -0.585, closetDoor);
+      box(0.07, 2.2, 0.07, M.trim, 0, 1.1, 0.585, closetDoor);
+      box(0.07, 0.07, 1.2, M.trim, 0, 2.17, 0, closetDoor);
+      box(0.07, 0.07, 1.2, M.trim, 0, 0.04, 0, closetDoor);
+      const closetLight = new T.PointLight(0x8fb4ff, 0, 5.5, 1.3);
+      closetLight.position.set(-4.7, 1.5, -4.0);
+      scene.add(closetLight);
+      const eyeMat = new T.MeshBasicMaterial({ color: 0xffffff });
+      const eyeL = new T.Mesh(new T.SphereGeometry(0.024, 8, 6), eyeMat), eyeR = new T.Mesh(new T.SphereGeometry(0.024, 8, 6), eyeMat);
+      eyeL.position.set(-6.9, 1.58, -4.12);
+      eyeR.position.set(-6.9, 1.58, -3.88);
+      scene.add(eyeL, eyeR);
+
+      /* ---------- the phone ---------- */
+      const phone = new T.Group();
+      phone.rotation.order = "YXZ";
+      phone.rotation.y = Math.PI / 2 + 0.12;
+      phone.rotation.x = -0.24;
+      phone.position.set(-5.95, 0.722, -6.5);
+      scene.add(phone);
+      box(0.17, 0.35, 0.018, M.phone, 0, 0, 0, phone);
+      const screenTex = studio.createCanvasTexture(520, 1124, null);
+      const screenMesh = new T.Mesh(new T.PlaneGeometry(0.155, 0.335), new T.MeshBasicMaterial({ map: screenTex.texture, toneMapped: false }));
+      screenMesh.position.z = 0.0096;
+      phone.add(screenMesh);
+      const phoneLight = new T.PointLight(0xaee3ff, 0, 3.4, 1.6);
+      phoneLight.position.set(-5.55, 0.8, -6.5);
+      scene.add(phoneLight);
+
+      /* ---------- phone screen (pure function of time, so seeking is exact) ---------- */
+      function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+      function drawHeader(g, w) {
+        g.fillStyle = "#0e1422"; g.fillRect(0, 0, w, 130);
+        g.fillStyle = "#6ea8ff"; g.font = "600 44px " + FONT; g.textAlign = "left"; g.textBaseline = "alphabetic"; g.fillText("<", 24, 84);
+        g.fillStyle = "#1f2c4a"; g.beginPath(); g.arc(112, 66, 34, 0, Math.PI * 2); g.fill();
+        g.fillStyle = "#dbe7ff"; g.font = "700 36px " + FONT; g.textAlign = "center"; g.fillText("M", 112, 79);
+        g.textAlign = "left"; g.font = "700 38px " + FONT; g.fillText("Me", 166, 62);
+        g.fillStyle = "#e0476a"; g.font = "500 24px " + FONT; g.fillText("your own number", 166, 98);
+      }
+      function drawLock(g, w, h, t) {
+        const gr = g.createLinearGradient(0, 0, 0, h);
+        gr.addColorStop(0, "#0b1226"); gr.addColorStop(1, "#04060e");
+        g.fillStyle = gr; g.fillRect(0, 0, w, h);
+        g.fillStyle = "#cfe3ff"; g.textAlign = "center"; g.textBaseline = "alphabetic";
+        g.font = "600 40px " + FONT; g.fillText("Tonight", w / 2, 160);
+        g.font = "300 215px " + FONT; g.fillText("11:59", w / 2, 360);
+        const k = ss(0.9, 1.25, t);
+        if (k > 0) {
+          const bounce = 1 + 0.07 * Math.sin((t - 0.9) * 26) * Math.exp(-(t - 0.9) * 5);
+          g.save(); g.translate(w / 2, 640); g.scale(bounce * (0.9 + 0.1 * k), bounce * (0.9 + 0.1 * k)); g.globalAlpha = k;
+          rr(g, -236, -100, 472, 200, 34); g.fillStyle = "rgba(235,243,255,0.93)"; g.fill();
+          g.textAlign = "left"; g.fillStyle = "#10192e"; g.font = "700 36px " + FONT; g.fillText("Me", -200, -34);
+          g.fillStyle = "#3b4560"; g.font = "500 31px " + FONT; g.fillText("1 new message", -200, 14);
+          g.fillStyle = "#d11a3a"; g.font = "700 28px " + FONT; g.fillText("from your own number", -200, 62);
+          g.restore();
+        }
+      }
+      function drawChat(g, w, h, t) {
+        g.fillStyle = "#080b14"; g.fillRect(0, 0, w, h);
+        drawHeader(g, w);
+        const labels = ["Mon 11:59 PM", "Tue 11:59 PM", "Wed 11:59 PM", "Tonight 11:59 PM"];
+        const rv = ss(tMsg - 0.1, tMsg + 0.35, t);
+        for (let i = 0; i < 4; i++) {
+          const ti = tChat + 0.15 + i * 0.6, a = ss(ti, ti + 0.25, t);
+          if (a <= 0) continue;
+          const y = 175 + i * 215 + (1 - a) * 26;
+          g.globalAlpha = a;
+          g.fillStyle = "#7f90b0"; g.font = "500 25px " + FONT; g.textAlign = "center"; g.fillText(labels[i], w / 2, y + 8);
+          rr(g, 28, y + 26, w - 110, 120, 32); g.fillStyle = "#1d2536"; g.fill();
+          if (rv < 1) {
+            g.fillStyle = "rgba(150,165,190," + (0.38 * (1 - rv)) + ")";
+            rr(g, 58, y + 62, (w - 170) * 0.82, 18, 9); g.fill();
+            rr(g, 58, y + 98, (w - 170) * 0.5, 18, 9); g.fill();
+          }
+          if (rv > 0) {
+            g.globalAlpha = a * rv; g.textAlign = "left"; g.fillStyle = "#e8f0ff"; g.font = "500 33px " + FONT;
+            g.fillText("do not turn off the", 58, y + 76);
+            g.fillText("hallway light.", 58, y + 120);
+          }
+          g.globalAlpha = 1;
+        }
+        g.fillStyle = "#121a2b"; rr(g, 24, h - 110, w - 48, 70, 35); g.fill();
+        g.fillStyle = "#5c6b8a"; g.font = "500 28px " + FONT; g.textAlign = "left"; g.fillText("Message", 56, h - 64);
+      }
+      function drawHallPhoto(g, x, y, w, h, t) {
+        g.save(); rr(g, x, y, w, h, 26); g.clip();
+        const vx = x + w * 0.5, vy = y + h * 0.47;
+        const bg = g.createLinearGradient(0, y, 0, y + h); bg.addColorStop(0, "#0e1a30"); bg.addColorStop(1, "#04070d");
+        g.fillStyle = bg; g.fillRect(x, y, w, h);
+        g.fillStyle = "#0c1424";
+        g.beginPath(); g.moveTo(x, y); g.lineTo(vx - w * 0.12, vy - h * 0.1); g.lineTo(vx - w * 0.12, vy + h * 0.1); g.lineTo(x, y + h); g.closePath(); g.fill();
+        g.beginPath(); g.moveTo(x + w, y); g.lineTo(vx + w * 0.12, vy - h * 0.1); g.lineTo(vx + w * 0.12, vy + h * 0.1); g.lineTo(x + w, y + h); g.closePath(); g.fill();
+        g.fillStyle = "#18263f";
+        g.beginPath(); g.moveTo(x, y + h); g.lineTo(vx - w * 0.12, vy + h * 0.1); g.lineTo(vx + w * 0.12, vy + h * 0.1); g.lineTo(x + w, y + h); g.closePath(); g.fill();
+        g.fillStyle = "#08101e";
+        g.beginPath(); g.moveTo(x, y); g.lineTo(vx - w * 0.12, vy - h * 0.1); g.lineTo(vx + w * 0.12, vy - h * 0.1); g.lineTo(x + w, y); g.closePath(); g.fill();
+        g.fillStyle = "#1e3358"; g.fillRect(vx - w * 0.07, vy - h * 0.09, w * 0.14, h * 0.19);
+        g.fillStyle = "#6d9ad6"; g.fillRect(vx + w * 0.035, vy, 7, 11);
+        const fr = Math.floor(t * 12);
+        for (let i = 0; i < 240; i++) {
+          g.fillStyle = "rgba(180,200,255," + (0.04 + 0.08 * hash(i)) + ")";
+          g.fillRect(x + hash(i * 7.1 + fr) * w, y + hash(i * 3.7 + 1.3 + fr) * h, 3, 3);
+        }
+        g.fillStyle = "#02040a";
+        for (let i = 0; i < 11; i++) g.fillRect(x, y + i * (h / 10.2) - 6, w, 26);
+        const vg = g.createRadialGradient(vx, vy, w * 0.1, vx, vy, w * 0.85);
+        vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,0.65)");
+        g.fillStyle = vg; g.fillRect(x, y, w, h);
+        g.restore();
+      }
+      function drawPhotoView(g, w, h, t) {
+        g.fillStyle = "#080b14"; g.fillRect(0, 0, w, h);
+        drawHeader(g, w);
+        const x = 26, y = 150, pw = w - 52, ph = 640;
+        drawHallPhoto(g, x, y, pw, ph, t);
+        g.fillStyle = "#8da2c4"; g.font = "500 25px " + FONT; g.textAlign = "left"; g.fillText("Photo · 11:59 PM", x, y + ph + 36);
+        const typed = clamp((t - tTyped) / 2.0, 0, 1);
+        if (typed > 0) {
+          const full = "thank you, I can finally see you clearly now", l1 = "thank you, I can finally ";
+          const n = Math.floor(full.length * typed), shown = full.slice(0, n);
+          rr(g, 26, y + ph + 64, w - 70, 170, 32); g.fillStyle = "#1d2536"; g.fill();
+          g.fillStyle = "#ffd7dc"; g.font = "700 36px " + FONT;
+          g.fillText(shown.slice(0, l1.length).trim(), 56, y + ph + 130);
+          if (n > l1.length) g.fillText(shown.slice(l1.length), 56, y + ph + 188);
+        }
+        const fl = 1 - ss(tPhoto, tPhoto + 0.3, t);
+        if (fl > 0 && t >= tPhoto - 0.01) { g.fillStyle = "rgba(255,255,255," + (fl * 0.95) + ")"; g.fillRect(0, 0, w, h); }
+      }
+      function drawScreen(g, w, h, t) {
+        g.clearRect(0, 0, w, h);
+        if (t < tChat) drawLock(g, w, h, t);
+        else if (t < tPhoto) drawChat(g, w, h, t);
+        else drawPhotoView(g, w, h, t);
+      }
+
+      /* ---------- muddy footprints: closet -> doorway -> hallway -> back door ---------- */
+      const path = [[-6.0, -4.0], [-1.3, -4.0], [0.05, -4.5], [0.05, -14.7]];
+      const segLen = [];
+      let L = 0;
+      for (let i = 0; i < path.length - 1; i++) { const d = Math.hypot(path[i + 1][0] - path[i][0], path[i + 1][1] - path[i][1]); segLen.push(d); L += d; }
+      function pathPt(s) {
+        s = clamp(s, 0, L);
+        let acc = 0;
+        for (let i = 0; i < segLen.length; i++) {
+          if (s <= acc + segLen[i] || i === segLen.length - 1) {
+            const k = (s - acc) / segLen[i], a = path[i], b = path[i + 1];
+            return { x: lerp(a[0], b[0], k), z: lerp(a[1], b[1], k), dx: (b[0] - a[0]) / segLen[i], dz: (b[1] - a[1]) / segLen[i] };
+          }
+          acc += segLen[i];
+        }
+      }
+      const printGeo = (function () {
+        const fore = new T.Shape();
+        fore.moveTo(-0.034, -0.03);
+        fore.bezierCurveTo(-0.058, 0.0, -0.058, 0.07, -0.05, 0.1);
+        fore.bezierCurveTo(-0.046, 0.14, -0.02, 0.165, 0.004, 0.165);
+        fore.bezierCurveTo(0.034, 0.165, 0.058, 0.13, 0.056, 0.08);
+        fore.bezierCurveTo(0.054, 0.03, 0.05, 0.0, 0.032, -0.03);
+        fore.closePath();
+        const heel = new T.Shape();
+        heel.moveTo(-0.032, -0.06);
+        heel.bezierCurveTo(-0.04, -0.1, -0.03, -0.145, 0.0, -0.148);
+        heel.bezierCurveTo(0.03, -0.145, 0.04, -0.1, 0.032, -0.06);
+        heel.closePath();
+        return [new T.ShapeGeometry(fore, 8), new T.ShapeGeometry(heel, 8)];
+      })();
+      const prints = [];
+      for (let i = 0, s = 0.35; s < L - 0.15; i++, s += 0.62) {
+        const p = pathPt(s), side = i % 2 ? 1 : -1;
+        const g = new T.Group();
+        const a = new T.Mesh(printGeo[0], M.mud), b = new T.Mesh(printGeo[1], M.mud);
+        [a, b].forEach((m) => { m.rotation.x = -Math.PI / 2; m.position.y = 0.004; m.scale.setScalar(1.25); if (side > 0) m.scale.x = -1.25; g.add(m); });
+        g.position.set(p.x - p.dz * 0.11 * side, 0, p.z + p.dx * 0.11 * side);
+        g.rotation.y = Math.atan2(p.dx, p.dz) + Math.PI;
+        g.visible = false;
+        scene.add(g);
+        prints.push({ g: g, s: s });
+      }
+
+      /* ---------- lights that change the mood ---------- */
+      const baseLights = [];
+      scene.traverse((o) => { if (o.isLight && lampLights.indexOf(o) < 0) baseLights.push({ l: o, i: o.intensity }); });
+      const redL = [new T.PointLight(0xff2030, 0, 15, 1.2), new T.PointLight(0xff2030, 0, 15, 1.2)];
+      const blueL = [new T.PointLight(0x2a63ff, 0, 15, 1.2), new T.PointLight(0x2a63ff, 0, 15, 1.2)];
+      redL[0].position.set(-0.7, 1.7, -13.2); blueL[0].position.set(0.7, 1.7, -13.2);
+      redL[1].position.set(-0.7, 1.8, 3.2); blueL[1].position.set(0.7, 1.8, 3.2);
+      redL.concat(blueL).forEach((l) => scene.add(l));
+      const flash = new T.SpotLight(0xfff1d0, 0, 10, 0.55, 0.6, 1.2);
+      scene.add(flash, flash.target);
+      const fadeQuad = new T.Mesh(new T.PlaneGeometry(4, 8), new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 1, depthTest: false, depthWrite: false }));
+      fadeQuad.position.set(0, 0, -0.4);
+      fadeQuad.renderOrder = 999;
+      camera.add(fadeQuad);
+
+      /* ---------- callout plaques pinned to the screen (1 to 4 words, above the caption band) ---------- */
+      const plaques = [];
+      function addPlaque(label, t0, t1, u, v, wFrac, d, border) {
+        const m = studio.makePlaque(label, { width: 1, texWidth: 768, texHeight: 192, fontSize: 70, border: border || "#38BDF8", bg: "#0B1326" });
+        m.material.depthTest = false; m.material.depthWrite = false; m.renderOrder = 50; m.visible = false;
+        scene.add(m);
+        plaques.push({ m: m, t0: t0, t1: t1, u: u, v: v, w: wFrac, d: d });
+      }
+      const RED = "#F43F5E";
+      addPlaque("EVERY NIGHT", tEvery + 0.1, tEvery + 3.2, 0, 0.66, 0.66, 0.5);
+      addPlaque("PRANK?", tPrank - 0.1, tPrank + 1.7, 0, 0.62, 0.5, 1.5);
+      addPlaque("SPOOFING APP", tSpoof - 0.1, tSpoof + 2.1, 0, 0.62, 0.7, 1.5);
+      addPlaque("LIGHTS OUT", tSwitch + 0.05, tSwitch + 1.3, 0, 0.62, 0.62, 1.2, RED);
+      addPlaque("NEW PHOTO", tNewPhoto - 0.2, sc("s04").end + 0.05, 0, 0.66, 0.6, 0.5, RED);
+      addPlaque("FROM THE CLOSET", tCloset - 0.1, sc("s05").end - 0.05, 0, 0.62, 0.74, 1.2, RED);
+      addPlaque("POLICE", tPolice - 0.05, tPolice + 1.7, 0, 0.62, 0.5, 1.5, "#60A5FA");
+      addPlaque("MUDDY PRINTS", tMuddy - 0.1, tBack - 0.2, 0, 0.66, 0.7, 1.2, RED);
+      addPlaque("NOWHERE ELSE", tNowhere - 0.05, DUR - 0.35, 0, 0.6, 0.76, 1.0, RED);
+
+      /* ---------- camera: spoken beats -> keyframes ---------- */
+      const phoneT = [-5.93, 0.665, -6.5];
+      const keys = [];
+      const K = (t, pos, target, fov, roll) => keys.push({ t: t, pos: pos, target: target, fov: fov, roll: roll || 0 });
+      K(0.0, [-5.05, 0.80, -6.26], phoneT, 42, 0);
+      K(3.5, [-5.12, 0.84, -6.62], phoneT, 40, -0.02);
+      K(8.0, [-5.18, 0.88, -6.20], phoneT, 40, 0.02);
+      K(12.3, [-5.10, 0.86, -6.10], phoneT, 38, 0);
+      K(14.4, [-3.3, 1.50, -5.1], [-1.3, 1.5, -4.0], 50, 0.05);
+      K(16.4, [-0.35, 1.62, -3.7], [-1.28, 1.45, -2.6], 40, -0.02);
+      K(Math.max(18.4, tSwitch - 2.4), [0.55, 1.52, -3.5], [-1.28, 1.35, -2.5], 36, -0.03);
+      K(Math.max(19.5, tSwitch - 0.8), [-0.2, 1.45, -2.7], [-1.28, 1.15, -2.5], 34, 0.0);
+      K(tSwitch + 0.7, [-0.3, 1.45, -2.75], [-1.28, 1.15, -2.5], 32, 0.0);
+      K(tSwitch + 1.25, [-1.5, 1.2, -4.0], [-5.9, 0.85, -6.4], 46, 0.05);
+      K(Math.max(tSwitch + 2.0, tPhoto - 0.2), [-5.12, 0.84, -6.12], phoneT, 40, 0);
+      K(sc("s04").end, [-5.22, 0.82, -6.28], phoneT, 36, 0);
+      K(sc("s05").start + 0.35, [-3.9, 1.35, -5.2], [-6.3, 1.25, -4.0], 40, 0.04);
+      K(sc("s05").end - 0.15, [-5.35, 1.30, -4.0], [-6.5, 1.35, -4.0], 26, 0);
+      K(sc("s06").start + 0.85, [-5.1, 0.83, -6.15], phoneT, 40, 0);
+      K(sc("s06").end, [-5.25, 0.80, -6.35], phoneT, 34, 0);
+      K(sc("s07").start + 0.9, [-3.4, 1.35, -4.0], [-1.3, 1.45, -4.0], 52, 0);
+      K(sc("s07").start + 1.7, [-0.2, 1.5, -3.95], [0.0, 1.4, 3.6], 56, 0.03);
+      K(sc("s07").start + 3.0, [0.1, 1.5, 0.6], [0.0, 1.4, 4.0], 50, 0);
+      const spline = studio.cameraSpline(keys);
+      function followPose(t) {
+        const sr = L * sss(tF0, tF1, t);
+        const push = ss(tF1, DUR, t);
+        const base = clamp(sr - 3.4, 0, L - 1.6);
+        const p0 = pathPt(base + 0.8 * push), p1 = pathPt(Math.min(L, base + 3.2 + 0.5 * push));
+        return { pos: [p0.x, 1.0 - 0.3 * push, p0.z], target: [p1.x, lerp(0.0, 0.35, push), p1.z], fov: 52 - 8 * push, roll: 0.035 * Math.sin(t * 3.1), sr: sr };
+      }
+      let lastSr = 0;
+      studio.setCameraPath(function (t) {
+        const a = spline(t);
+        let p = { pos: a.pos.slice(), target: a.target.slice(), fov: a.fov, roll: a.roll };
+        const k = ss(tF0 - 0.45, tF0 + 0.3, t);
+        if (k > 0) {
+          const f = followPose(t);
+          lastSr = f.sr;
+          p = { pos: [lerp(p.pos[0], f.pos[0], k), lerp(p.pos[1], f.pos[1], k), lerp(p.pos[2], f.pos[2], k)],
+                target: [lerp(p.target[0], f.target[0], k), lerp(p.target[1], f.target[1], k), lerp(p.target[2], f.target[2], k)],
+                fov: lerp(p.fov, f.fov, k), roll: lerp(p.roll, f.roll, k) };
+        }
+        const gasp = (t > tGasp && t < tGasp + 0.45) ? Math.exp(-(t - tGasp) * 7) * Math.sin((t - tGasp) * 70) * 0.03 : 0;
+        const hs = 0.004;
+        p.pos[0] += Math.sin(t * 1.7) * hs + gasp;
+        p.pos[1] += Math.cos(t * 1.3) * hs + gasp * 0.7;
+        return p;
+      });
+
+      /* ---------- per-frame world state ---------- */
+      const camRight = new T.Vector3(), camUp = new T.Vector3(), camFwd = new T.Vector3();
+      studio.onTick(function (t) {
+        // lamp: on until the switch, then dead
+        const flick = 1 - 0.05 * Math.max(0, Math.sin(t * 31) * Math.sin(t * 7.3));
+        const lamp = (1 - ss(tLampOff, tLampOff + 0.1, t)) * flick;
+        const amb = 0.07 + 0.2 * (1 - ss(tLampOff, tLampOff + 0.1, t));
+        const closetBoost = 1 + 7 * ss(sc("s05").start, sc("s05").start + 0.3, t) * (1 - ss(sc("s06").start, sc("s06").start + 0.3, t));
+        baseLights.forEach((b) => { b.l.intensity = b.i * amb * (b.l.parent === camera ? closetBoost : 1); });
+        lampLights[0].intensity = 2.3 * lamp; lampLights[1].intensity = 1.1 * lamp; lampLights[2].intensity = 0.9 * lamp;
+        const bk = 0.06 + 3.2 * lamp;
+        lampBulb.material.color.setRGB(bk, bk * 0.78, bk * 0.45);
+        toggle.position.y = 1.35 + 0.028 * (1 - 2 * ss(tSwitch, tSwitch + 0.07, t));
+
+        // phone screen + glow
+        screenTex.update((g, w, h) => drawScreen(g, w, h, t));
+        const pulseGlow = 0.75 + 0.25 * Math.sin(t * 3.0);
+        phoneLight.intensity = 1.0 * pulseGlow * (t < tPhoto - 0.3 ? 1 : 1.2);
+
+        closetLight.intensity = 1.5 * ss(sc("s05").start, sc("s05").start + 0.3, t) * (1 - ss(sc("s06").start, sc("s06").start + 0.3, t));
+        // closet eyes
+        const eyeOn = ss(tCloset + 0.2, tCloset + 0.45, t) * (1 - ss(sc("s06").start + 0.3, sc("s06").start + 0.5, t));
+        const eyeOn2 = ss(tTyped + 1.5, tTyped + 1.8, t);
+        const blink = Math.abs(Math.sin(t * 2.1)) > 0.985 ? 0.1 : 1;
+        const ev = Math.max(eyeOn, eyeOn2);
+        eyeL.visible = eyeR.visible = ev > 0.01;
+        eyeL.scale.set(1, blink, 1); eyeR.scale.set(1, blink, 1);
+        eyeMat.color.setRGB(3.0 * ev, 3.0 * ev, 3.2 * ev);
+
+        // front door opens, police lights strobe
+        frontPivot.rotation.y = -1.45 * sss(tBolt, tBolt + 0.5, t);
+        const pe = ss(tPolice, tPolice + 0.3, t) * (1 - ss(DUR - 0.9, DUR - 0.1, t));
+        const pr = Math.max(0, Math.sin(t * 15.7)), pb = Math.max(0, -Math.sin(t * 15.7));
+        redL.forEach((l) => { l.intensity = 2.3 * pe * pr; });
+        blueL.forEach((l) => { l.intensity = 2.3 * pe * pb; });
+        const gl = 0.2 + 1.4 * pe;
+        outsideGlow.material.color.setRGB(pr * gl, 0.05 * pe, pb * gl);
+        backWin.material.color.setRGB(pr * gl * 0.9, 0.04 * pe, pb * gl * 0.9);
+
+        // footprints appear just ahead of the camera
+        const sr = t < tF0 - 0.5 ? 0 : (lastSr || L * sss(tF0, tF1, t));
+        const srNow = L * sss(tF0, tF1, t);
+        prints.forEach((p) => {
+          const k = ss(p.s - 0.1, p.s + 0.3, srNow);
+          p.g.visible = k > 0.01;
+          p.g.scale.setScalar(Math.max(0.001, k));
+        });
+        const camPos = camera.position;
+        const fe = ss(tF0 - 0.3, tF0 + 0.2, t);
+        flash.intensity = 2.4 * fe;
+        flash.position.copy(camPos);
+        const ahead = pathPt(clamp(srNow - 3.4, 0, L - 1.6) + 2.5);
+        flash.target.position.set(ahead.x, 0, ahead.z);
+
+        // screen-pinned plaques
+        camera.matrixWorld.extractBasis(camRight, camUp, camFwd);
+        const halfTan = Math.tan(T.MathUtils.degToRad(camera.fov / 2));
+        plaques.forEach((p) => {
+          const k = ss(p.t0, p.t0 + 0.18, t) * (1 - ss(p.t1 - 0.2, p.t1, t));
+          p.m.visible = k > 0.01;
+          if (!p.m.visible) return;
+          const hh = p.d * halfTan, ww = hh * (studio.W / studio.H);
+          const bob = Math.sin(t * 2.4 + p.u * 3) * 0.012 * hh;
+          p.m.position.copy(camPos).addScaledVector(camFwd, -p.d).addScaledVector(camRight, p.u * ww).addScaledVector(camUp, p.v * hh + bob);
+          p.m.quaternion.copy(camera.quaternion);
+          const sw = p.w * 2 * ww * (0.82 + 0.18 * k);
+          p.m.scale.set(sw, sw, 1);
+        });
+
+        // fade in from black, fade out to black
+        fadeQuad.material.opacity = Math.max(1 - ss(0, 0.5, t), ss(DUR - 0.9, DUR - 0.05, t));
+      });
+      studio.finalize();
+    </script>
+  </div>
+</template>
