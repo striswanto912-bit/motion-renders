@@ -1,0 +1,147 @@
+name: Render Lemo-Opuscar film
+
+# Renders one lemo-opuscar film (a folder under lemo-films/) on GitHub Actions.
+# Mirrors the film's local build.sh step by step:
+#   mix.py -> events.mjs -> video.mjs -> mux.sh -> checks -> readcheck -> poster
+# The film is NOT published anywhere: the finished mp4 is an Actions artifact.
+# FFmpeg is NOT installed from apt: Ubuntu 24.04 ships ffmpeg 6.1, and
+# core/render/mux.sh refuses anything below ffmpeg 7, so a static ffmpeg 7
+# build is downloaded instead (the source mux.sh itself names).
+# TMPDIR is pointed at the project out/.tmp dir, like build.sh does.
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: 'Film folder under lemo-films/ (e.g. peta-dunia-bohong)'
+        required: true
+        default: 'peta-dunia-bohong'
+      workers:
+        description: 'Render workers (each runs its own headless browser)'
+        required: true
+        default: '3'
+      size:
+        description: 'Frame size WxH (both even numbers)'
+        required: true
+        default: '1080x1920'
+      fps:
+        description: 'Frames per second'
+        required: true
+        default: '24'
+      grain:
+        description: 'Film grain strength for mux.sh (0 = none)'
+        required: true
+        default: '1'
+      poster_time:
+        description: 'Seconds for the poster still (empty = skip the poster)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lemo-render-${{ inputs.project }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      LIB: ${{ github.workspace }}/lemo-opuscar
+      PROJECT_DIR: ${{ github.workspace }}/lemo-films/${{ inputs.project }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Clone lemo-opuscar library (shallow)
+        run: git clone --depth 1 --branch main https://github.com/lemomo-ai/lemo-opuscar.git lemo-opuscar
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install ffmpeg 7 (static build)
+        run: |
+          curl -L -o /tmp/ffmpeg.tar.xz https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz
+          mkdir -p /tmp/ffmpeg-static
+          tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg-static --strip-components=1
+          echo "/tmp/ffmpeg-static" >> "$GITHUB_PATH"
+          ffmpeg -version | head -1
+          ffprobe -version | head -1
+
+      - name: Install library packages (Node + headless browser + Python core tier)
+        working-directory: lemo-opuscar
+        run: sh plugin/skills/lemo-opuscar/scripts/setup.sh deps
+
+      - name: Check the film folder
+        run: |
+          test -f "$PROJECT_DIR/index.html" || { echo "no index.html in $PROJECT_DIR"; exit 1; }
+          test -f "$PROJECT_DIR/mix.py" || { echo "no mix.py in $PROJECT_DIR"; exit 1; }
+          mkdir -p "$PROJECT_DIR/out/.tmp" "$PROJECT_DIR/out/frames" "$PROJECT_DIR/stills"
+          echo "TMPDIR=$PROJECT_DIR/out/.tmp" >> "$GITHUB_ENV"
+
+      - name: Mix audio (voice + bed + foley)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: $LIB/.venv/bin/python mix.py "$LIB"
+
+      - name: Export events
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: node "$LIB/core/render/events.mjs" .
+
+      - name: Render picture
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          attempt=1
+          until node "$LIB/core/render/video.mjs" . --size "${{ inputs.size }}" --fps "${{ inputs.fps }}" --workers "${{ inputs.workers }}"; do
+            if [ "$attempt" -ge 2 ]; then echo "render failed twice, giving up"; exit 1; fi
+            attempt=$((attempt + 1))
+            echo "render failed, retrying (attempt $attempt of 2)"
+          done
+
+      - name: Mux film
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: sh "$LIB/core/render/mux.sh" out/video.mp4 out/mix-full.wav "${{ inputs.project }}.mp4" "${{ inputs.fps }}" "${{ inputs.grain }}"
+
+      - name: Verify (duration, loudness, black frames)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "${{ inputs.project }}.mp4"
+          ffmpeg -i "${{ inputs.project }}.mp4" -af ebur128=framelog=verbose -f null - 2>&1 | grep -E "Integrated|True Peak" | tail -2
+          ffmpeg -i "${{ inputs.project }}.mp4" -vf blackdetect=d=0.5:pix_th=0.05 -f null - 2>&1 | grep -c black_start || true
+
+      - name: Readcheck (on-screen text fully in frame)
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: node "$LIB/core/render/readcheck.mjs" . > out/readcheck.txt && echo "readcheck ok" || { tail -20 out/readcheck.txt; exit 1; }
+
+      - name: Poster still
+        if: inputs.poster_time != ''
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          node "$LIB/core/render/still.mjs" . "${{ inputs.poster_time }}" --size "${{ inputs.size }}" --q nosubs=1 --out out/poster > /dev/null
+          ffmpeg -v error -y -i out/poster/t_*.jpg -q:v 4 poster.jpg
+          cp poster.jpg stills/styleframe.jpg
+          echo "poster: poster.jpg (frame t=${{ inputs.poster_time }}s)"
+
+      - name: Upload film artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.project }}-film
+          path: |
+            ${{ env.PROJECT_DIR }}/${{ inputs.project }}.mp4
+            ${{ env.PROJECT_DIR }}/subtitles_id.srt
+          retention-days: 7
+
+      - name: Upload poster artifact
+        if: inputs.poster_time != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.project }}-poster
+          path: ${{ env.PROJECT_DIR }}/poster.jpg
+          retention-days: 7
