@@ -1,0 +1,376 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<title>Peta Dunia Bohong · 3D Map Explainer</title>
+<script type="importmap">{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}</script>
+<style>
+@font-face{font-family:Barlow;src:url(fonts/BarlowCondensed-Regular.ttf);font-weight:400}
+@font-face{font-family:Barlow;src:url(fonts/BarlowCondensed-Medium.ttf);font-weight:500}
+@font-face{font-family:Barlow;src:url(fonts/BarlowCondensed-SemiBold.ttf);font-weight:600}
+html,body{margin:0;background:#0a1420;overflow:hidden}
+canvas{position:absolute;left:0;top:0;width:1080px;height:1920px}
+</style></head>
+<body>
+<script type="module">
+// Peta Dunia Bohong — 3D Map Explainer, 50 s, vertical 1080x1920, 24 fps.
+// Flat Web Mercator maps (the film is ABOUT the flat map): Sentinel-2 mosaics.
+//   S1 0-3.5 world Mercator, Greenland vs Afrika sama besar (hook)
+//   S2 3.5-8.5 angka muncul (30,37 jt / 2,16 jt)
+//   S3 8.5-13.3 verdict 14x
+//   S4 13.3-19.7 garis rhumb menyala, 1569
+//   S5 19.7-31.2 drag Greenland ke khatulistiwa, menciut (25.0-30.8)
+//   S6 31.2-38.5 SE Asia: Indonesia vs Greenland skala sama
+//   S7 38.5-43.5 kembali ke peta dunia (Indonesia kecil, Greenland besar)
+//   S8 43.5-50 globe + pertanyaan + end card
+// ?t0=&t1= cuts a range out of the timeline.
+import * as THREE from 'three';
+import { clamp, lerp, seg, ss, eo, eio, track, mulberry } from '/core/lib.js';
+
+const Wd = 1080, Ht = 1920, Q = new URLSearchParams(location.search);
+const FULL = 50;
+const T0 = +(Q.get('t0') || 0), T1 = Q.has('t1') ? +Q.get('t1') : FULL;
+const D2R = Math.PI / 180;
+
+// ---------- data ----------
+const J = u => fetch(u).then(r => r.json());
+const [atl, sea, GL, CUES] = await Promise.all([J('assets/atlantic.json'), J('assets/seasia.json'), J('assets/greenland.json'), J('voice/cues.json')]);
+const KM_W = 40075.016686 / 4096;                       // world z4, km per tile-pixel
+function merc(lon, lat, z) { const n = 2 ** z * 256; return [(lon + 180) / 360 * n, (1 - Math.asinh(Math.tan(lat * D2R)) / Math.PI) / 2 * n]; }
+function xzWorld(lon, lat) { const [mx, my] = merc(lon, lat, 4); return [(mx - 2048) * KM_W, (my - 2048) * KM_W]; }
+function makeXZ(meta) {
+  const [MX0, MY0] = meta.merc, kpx = meta.km_px, Wk = meta.width_km, Hk = meta.height_km;
+  return (lon, lat) => { const [mx, my] = merc(lon, lat, meta.z); return [(mx - MX0) * kpx - Wk / 2, (my - MY0) * kpx - Hk / 2]; };
+}
+const xzAtl = makeXZ(atl), xzSea = makeXZ(sea);
+function unxzWorld(X, Z) {                              // invert xzWorld numerically
+  let lo = -8, la = 25;
+  for (let i = 0; i < 6; i++) { const [x, z] = xzWorld(lo, la), [x1] = xzWorld(lo + .001, la), [, z1] = xzWorld(lo, la + .001); lo += (X - x) / ((x1 - x) / .001); la += (Z - z) / ((z1 - z) / .001); }
+  return [lo, la];
+}
+
+// ---------- renderer, map scene (flat planes, no fog: the map IS the picture) ----------
+const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1); renderer.setSize(Wd, Ht);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0a1420);
+const camera = new THREE.PerspectiveCamera(40, Wd / Ht, 10, 400000);
+
+const tl = new THREE.TextureLoader();
+const load = u => new Promise((r, e) => tl.load(u, r, undefined, e));
+const [worldTex, atlTex, seaTex, globeTex] = await Promise.all(
+  ['assets/world_merc.jpg', 'assets/atlantic.jpg', 'assets/seasia.jpg', 'assets/world.jpg'].map(load));
+for (const t of [worldTex, atlTex, seaTex, globeTex]) { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; }
+function flatPlane(tex, w, h) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+  m.rotation.x = -Math.PI / 2; m.renderOrder = 0; scene.add(m); return m;
+}
+const worldPlane = flatPlane(worldTex, 40075.016686, 40075.016686);
+const atlPlane = flatPlane(atlTex, atl.width_km, atl.height_km);
+const seaPlane = flatPlane(seaTex, sea.width_km, sea.height_km);
+
+// ---------- Greenland outline (Natural Earth land-110m, 132 pts) ----------
+const RING = GL.rings[0];
+const cenLon = RING.reduce((a, p) => a + p[0], 0) / RING.length, cenLat = RING.reduce((a, p) => a + p[1], 0) / RING.length;
+const TRUE_SCALE = Math.cos(cenLat * D2R);              // Mercator inflates by sec(lat); true size = cos(lat)
+// The polygon is drawn as a 2D overlay fill+outline (drawPoly, below): the
+// THREE.ShapeGeometry/earcut triangulation of this concave 110m ring fills only
+// part of it (the NW strait loop breaks it), while canvas 2D fills it correctly.
+const ATL_C = xzAtl(cenLon, cenLat), SEA_C = xzSea(cenLon, cenLat), WORLD_C = xzWorld(cenLon, cenLat);
+const SEA_POS = xzSea(110, -18);                        // true-scale Greenland over SE Asia
+
+// ---------- the globe ----------
+const gscene = new THREE.Scene(); gscene.background = new THREE.Color(0x04070b);
+const RE = 6371;
+const gdir = (lat, lon) => new THREE.Vector3(Math.cos(lat * D2R) * Math.sin(lon * D2R), Math.sin(lat * D2R), Math.cos(lat * D2R) * Math.cos(lon * D2R));
+const gcam = new THREE.PerspectiveCamera(40, Wd / Ht, 100, 2e5);
+{
+  const NU = 360, NV = 180, pos = [], uv = [], idx = [];
+  for (let j = 0; j <= NV; j++) for (let i = 0; i <= NU; i++) {
+    const lat = 90 - j * 180 / NV, lon = -180 + i * 360 / NU, p = gdir(lat, lon).multiplyScalar(RE);
+    pos.push(p.x, p.y, p.z); uv.push(i / NU, 1 - j / NV);
+  }
+  for (let j = 0; j < NV; j++) for (let i = 0; i < NU; i++) { const a = j * (NU + 1) + i, b = a + NU + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  gscene.add(new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map: globeTex, roughness: .85, metalness: 0 })));
+  const am = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide, toneMapped: false,
+    uniforms: { sunD: { value: gdir(12, -8) } },
+    vertexShader: `varying vec3 vN, vP; void main(){ vN = normalize(normal); vec4 w = modelMatrix * vec4(position, 1.); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: `varying vec3 vN, vP; uniform vec3 sunD; void main(){ vec3 v = normalize(cameraPosition - vP); float r = 1. - clamp(dot(vN, v), 0., 1.);
+      float rim = pow(r, 3.2); float day = smoothstep(-.2, .45, dot(vN, sunD));
+      vec3 c = mix(vec3(.20, .36, .60), vec3(.98, .80, .58), day * .5); gl_FragColor = vec4(c * rim * (.08 + .55 * day), 1.); }` });
+  gscene.add(new THREE.Mesh(new THREE.SphereGeometry(RE * 1.012, 160, 80), am));
+  const gs = new THREE.DirectionalLight(0xffe6c4, 3.0); gs.position.copy(gdir(12, -8).multiplyScalar(5e4)); gscene.add(gs, new THREE.HemisphereLight(0x3a5878, 0x0a0a10, .12));
+  const R = mulberry(7), sp = [];
+  for (let i = 0; i < 1600; i++) { const u = R() * 2 - 1, th = R() * Math.PI * 2, r = Math.sqrt(1 - u * u); sp.push(r * Math.cos(th) * 9e4, u * 9e4, r * Math.sin(th) * 9e4); }
+  const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+  gscene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color: 0x9aa6b4, size: 1.3, sizeAttenuation: false, transparent: true, opacity: .55 })));
+}
+
+// ---------- map camera ----------
+// keys: t, [distance km, pitch deg, yaw deg, target lon, target lat]
+const CAM_ATL = track([
+  [0, [28000, 85, 0, -8, 30]], [3.5, [26000, 85, 0, -10, 32]], [8.5, [23000, 85, 0, -12, 35]],
+  [13.3, [20000, 85, 0, -25, 30]], [19.7, [21000, 85, 0, -36, 42]], [25.0, [19000, 85, 0, -35, 35]],
+  [27.3, [17500, 85, 0, -33, 18]], [30.8, [16000, 85, 0, -30, 2]], [31.2, [16000, 85, 0, -30, 2]]]);
+const CAM_SEA = track([[31.2, [14000, 85, 0, 118, -5]], [38.5, [14000, 85, 0, 118, -5]]]);
+const CAM_WORLD = track([[38.5, [56000, 85, 0, 35, 12]], [43.5, [52000, 85, 0, 32, 15]]]);
+function mapCam(t) {
+  let k, xz;
+  if (t < 31.2) { k = CAM_ATL(clamp(t, 0, 31.2)); xz = xzAtl; }
+  else if (t < 38.5) { k = CAM_SEA(clamp(t, 31.2, 38.5)); xz = xzSea; }
+  else { k = CAM_WORLD(clamp(t, 38.5, 43.5)); xz = xzWorld; }
+  const [d, p, y, lo, la] = k, [X, Z] = xz(lo, la), pr = p * D2R, yr = y * D2R;
+  return { d, cam: new THREE.Vector3(X + Math.sin(yr) * Math.cos(pr) * d, Math.sin(pr) * d, Z + Math.cos(yr) * Math.cos(pr) * d), tgt: new THREE.Vector3(X, 0, Z) };
+}
+function setCamera(t) {
+  const { d, cam, tgt } = mapCam(t);
+  camera.position.copy(cam);
+  camera.near = Math.max(10, d * .05); camera.far = d * 6 + 2000; camera.lookAt(tgt); camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  return d;
+}
+// the same view on the globe (through the 43.5-44.5 dissolve)
+function mapToGlobe(t) {
+  const { cam, tgt } = mapCam(Math.min(t, 43.5));
+  const [clo, cla] = unxzWorld(cam.x, cam.z), [tlo, tla] = unxzWorld(tgt.x, tgt.z);
+  return [Math.log(Math.max(2000, cam.y)), cla, clo, tla, tlo];
+}
+let GCAM;
+const GCAM_KEYS = ([[43.5, null], [44.5, [Math.log(11000), 20, -12, 20, -8]], [47, [Math.log(15000), 18, -10, 18, -5]], [50, [Math.log(16500), 16, -8, 16, -2]]]);
+function setGlobeCam(t) {
+  const dissolve = t >= 43.5 && t < 44.5;
+  const [la, cla, clo, tla, tlo] = dissolve ? mapToGlobe(t) : GCAM(clamp(t, 43.5, 50));
+  const alt = Math.exp(la);
+  const td = gdir(tla, tlo), north = new THREE.Vector3(0, 1, 0).addScaledVector(td, -td.y).normalize();
+  gcam.position.copy(gdir(cla, clo).multiplyScalar(RE + alt)); gcam.up.copy(north); gcam.lookAt(td.clone().multiplyScalar(RE));
+  gcam.clearViewOffset();
+  gcam.near = Math.max(50, alt * .3); gcam.far = 2e5; gcam.updateProjectionMatrix(); gcam.updateMatrixWorld();
+  return alt;
+}
+GCAM = track(GCAM_KEYS.map(([t, v]) => [t, v || mapToGlobe(t)]));
+
+// ---------- overlay ----------
+const ov = document.createElement('canvas'); ov.width = Wd * 2; ov.height = Ht * 2; ov.style.width = Wd + 'px'; ov.style.height = Ht + 'px'; document.body.appendChild(ov);
+const g = ov.getContext('2d');
+const snap = document.createElement('canvas'); snap.width = Wd * 2; snap.height = Ht * 2; const sg = snap.getContext('2d');
+await Promise.all(['400 20px Barlow', '500 20px Barlow', '600 20px Barlow'].map(f => document.fonts.load(f, 'ABC')));
+const scrW = (v, cam) => { const p = v.clone().project(cam); return [(p.x + 1) / 2 * Wd, (1 - p.y) / 2 * Ht, p.z]; };
+const scr = v => scrW(v, camera);
+const C = { land: '#2b2119', sea: '#bcdbe6', light: '#f6eee0', amber: '#ffc36b', amberSoft: 'rgba(255,214,150,.92)', ice: '#d9e6ee', dim: 'rgba(240,232,216,.66)' };
+let TX = [];
+function txt(s, x, y, o) {
+  g.save(); g.font = `${o.w || 500} ${o.size}px ${o.f || 'Barlow'}`; g.letterSpacing = (o.sp || 0) + 'px';
+  g.textAlign = o.align || 'center'; g.textBaseline = o.base || 'middle'; g.globalAlpha = clamp(o.a ?? 1); g.fillStyle = o.col || C.light;
+  g.fillText(s, x, y); const w = g.measureText(s).width;
+  const x0 = o.align === 'left' ? x : o.align === 'right' ? x - w : x - w / 2;
+  if ((o.a ?? 1) > .5 && !o.nobox) TX.push({ id: o.id || s, text: s, x0, y0: y - o.size * .6, x1: x0 + w, y1: y + o.size * .6 });
+  g.restore(); return w;
+}
+const tw = (s, size, w = 500, sp = 0) => { g.save(); g.font = `${w} ${size}px Barlow`; g.letterSpacing = sp + 'px'; const r = g.measureText(s).width; g.restore(); return r; };
+// anchored text: fades out before it touches the frame edge or the subtitle shelf (readcheck: text must stay fully in frame)
+function atxt(s, x, y, o) {
+  const w = tw(s, o.size, o.w || 500, o.sp || 0), hw = w / 2, hh = o.size * .6;
+  const cx = o.align === 'left' ? x + hw : o.align === 'right' ? x - hw : x;
+  const m = Math.min(cx - hw - 40, Wd - 40 - (cx + hw), y - hh - 40, (Ht - 190) - (y + hh));
+  const f = ss(seg(m, 0, 50)); if (f <= .01) return;
+  txt(s, x, y, { ...o, a: (o.a ?? 1) * f });
+}
+function line(pts, col, w = 1.4, a = 1, dash = null) { g.save(); g.globalAlpha = a; g.strokeStyle = col; g.lineWidth = w; if (dash) g.setLineDash(dash); g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); g.restore(); }
+function dot(x, y, r, col, a = 1) { g.save(); g.globalAlpha = a; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.restore(); }
+function pin(x, y, a) { dot(x, y, 4, C.amber, a); g.save(); g.globalAlpha = a * .8; g.strokeStyle = C.amber; g.lineWidth = 1.4; g.beginPath(); g.arc(x, y, 10, 0, 7); g.stroke(); g.restore(); }
+// anchored 3D point: (lon,lat) -> screen, via the plane's xz fn (never spread xz() into Vector3:
+// spread puts Z in the Y slot and 0.3 in Z, which misplaces every anchored label)
+const P = (xz, lo, la, y = .3) => { const [X, Z] = xz(lo, la); return new THREE.Vector3(X, y, Z); };
+// Greenland outline as a 2D overlay polygon (fill + outline), projected from map coords.
+// xz: lon/lat->map fn for the current plane; c: centroid in that frame;
+// pos: [X,Z] centroid placement in that frame; s: scale about the centroid.
+function drawPoly(xz, c, pos, s, fillA, lineA) {
+  const pts = RING.map(([lo, la]) => {
+    const [X, Z] = xz(lo, la);
+    return scr(new THREE.Vector3(pos[0] + (X - c[0]) * s, .12, pos[1] + (Z - c[1]) * s));
+  });
+  if (pts.some(p => p[2] >= 1)) return;                 // behind the camera: skip, don't mirror
+  g.save();
+  g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath();
+  if (fillA > 0) { g.globalAlpha = fillA; g.fillStyle = '#ffa63d'; g.fill(); }
+  if (lineA > 0) { g.globalAlpha = lineA; g.strokeStyle = '#ffc36b'; g.lineWidth = 1.6; g.stroke(); }
+  g.restore();
+}
+
+const DRAG_END = xzAtl(-30, 0), DRAG_START = ATL_C;
+let DRAG_POS = { x: DRAG_START[0], z: DRAG_START[1], s: 1 };
+function mapOverlay(t) {
+  // Greenland fill+outline (2D overlay; the plane changes at 31.2 / 38.5)
+  if (t < 31.2) {
+    drawPoly(xzAtl, ATL_C, [DRAG_POS.x, DRAG_POS.z], DRAG_POS.s, .28, .95);
+    const ghostA = .3 * ss(seg(t, 25.0, 25.5)) * (1 - ss(seg(t, 29.0, 30.5)));
+    if (ghostA > 0) drawPoly(xzAtl, ATL_C, DRAG_START, 1, ghostA * .12, ghostA);
+  } else if (t < 38.5) {
+    drawPoly(xzSea, SEA_C, SEA_POS, TRUE_SCALE, .28, .95);
+  } else if (t < 43.5) {
+    drawPoly(xzWorld, WORLD_C, xzWorld(-30, 0), TRUE_SCALE, .28, .95);
+  }
+  // S1-S2: place names (GREENLAND anchored over the dark Baffin Bay water, not the ice)
+  const aL = ss(seg(t, .8, 1.4)) * (1 - ss(seg(t, 12.6, 13.3)));
+  if (aL > 0) {
+    const [gx, gy, gz] = scr(P(xzAtl, -38, 56));
+    if (gz < 1) atxt('GREENLAND', gx, gy - 70, { size: 30, w: 600, sp: 8, col: C.light, a: aL * .92, id: 'L-greenland' });
+    const [ax, ay, az] = scr(P(xzAtl, 15, -3));
+    if (az < 1) atxt('AFRIKA', ax, ay - 60, { size: 30, w: 600, sp: 8, col: C.light, a: aL * .92, id: 'L-afrika' });
+  }
+  // S2: the two numbers (stacked under the place names above; no second small label)
+  const aN = ss(seg(t, 4.0, 4.5)) * (1 - ss(seg(t, 12.6, 13.3)));
+  if (aN > 0) {
+    const [ax, ay, az] = scr(P(xzAtl, 15, -3));
+    if (az < 1) atxt('30,37 JT KM²', ax, ay, { size: 52, w: 600, sp: 2, col: '#ffd08a', a: aN, id: 'n-af' });
+    const [gx, gy, gz] = scr(P(xzAtl, -38, 56));
+    if (gz < 1) atxt('2,16 JT KM²', gx, gy, { size: 52, w: 600, sp: 2, col: '#ffd08a', a: aN, id: 'n-gl' });
+  }
+  // S3: the verdict
+  const aV = ss(seg(t, 8.5, 9.0)) * (1 - ss(seg(t, 12.6, 13.3)));
+  if (aV > 0) {
+    txt('14×', Wd / 2, 760, { size: 150, w: 600, sp: 2, col: '#ffd08a', a: aV, id: 'v14' });
+    txt('LEBIH BESAR', Wd / 2, 870, { size: 40, w: 600, sp: 10, col: C.light, a: aV, id: 'v14b' });
+  }
+  // S4: rhumb lines + 1569
+  const aR = ss(seg(t, 13.3, 13.8)) * (1 - ss(seg(t, 19.0, 19.7)));
+  if (aR > 0) {
+    const RH = [[[-55, 55], [5, 30]], [[-50, 35], [15, 15]], [[-45, 15], [10, -5]]];
+    RH.forEach(([[lo0, la0], [lo1, la1]], i) => {
+      const k = eio(seg(t, 13.3 + i * .6, 14.1 + i * .6)); if (k <= 0) return;
+      const pts = [];
+      for (let j = 0; j <= 24; j++) { const f = j / 24 * k, [X, Z] = xzAtl(lerp(lo0, lo1, f), lerp(la0, la1, f)); const [x, y, z] = scr(new THREE.Vector3(X, .25, Z)); if (z < 1) pts.push([x, y]); }
+      if (pts.length > 1) line(pts, 'rgba(255,195,107,.95)', 2.5, aR);
+    });
+    txt('1569', Wd / 2, 620, { size: 130, w: 600, sp: 4, col: '#ffd08a', a: aR, id: 'y1569' });
+    txt('GERARDUS MERCATOR', Wd / 2, 720, { size: 30, w: 600, sp: 8, col: C.light, a: aR, id: 'y1569b' });
+    txt('PETA UNTUK PELAUT — GARIS LURUS = ARAH KOMPAS TETAP', Wd / 2, 762, { size: 20, w: 500, sp: 3, col: C.dim, a: aR, id: 'y1569c' });
+  }
+  // S5: equator + drag arrow
+  const aE = ss(seg(t, 24.0, 24.6)) * (1 - ss(seg(t, 30.8, 31.2)));
+  if (aE > 0) {
+    const pts = [];
+    for (let j = 0; j <= 40; j++) { const [X, Z] = xzAtl(lerp(-60, 30, j / 40), 0); const [x, y, z] = scr(new THREE.Vector3(X, .25, Z)); if (z < 1) pts.push([x, y]); }
+    if (pts.length > 1) line(pts, 'rgba(217,230,238,.85)', 1.6, aE, [10, 8]);
+    const [ex, ey, ez] = scr(P(xzAtl, -20, 0));
+    if (ez < 1) atxt('KHATULISTIWA', ex + 10, ey - 26, { size: 19, w: 600, sp: 4, col: C.ice, a: aE, id: 'eq' });
+  }
+  const aD = ss(seg(t, 25.0, 25.6)) * (1 - ss(seg(t, 30.2, 30.8)));
+  if (aD > 0) {
+    const [x0, y0, z0] = scr(new THREE.Vector3(DRAG_START[0], .3, DRAG_START[1]));
+    const [x1, y1, z1] = scr(new THREE.Vector3(DRAG_POS.x, .3, DRAG_POS.z));
+    if (z0 < 1 && z1 < 1) {
+      line([[x0, y0], [x1, y1]], 'rgba(255,214,150,.9)', 2, aD, [7, 7]);
+      const ang = Math.atan2(y1 - y0, x1 - x0);
+      line([[x1, y1], [x1 - 16 * Math.cos(ang - .45), y1 - 16 * Math.sin(ang - .45)]], 'rgba(255,214,150,.9)', 2, aD);
+      line([[x1, y1], [x1 - 16 * Math.cos(ang + .45), y1 - 16 * Math.sin(ang + .45)]], 'rgba(255,214,150,.9)', 2, aD);
+    }
+  }
+  // S5: the shrinking number follows the drag
+  const aS = ss(seg(t, 27.3, 27.8)) * (1 - ss(seg(t, 30.8, 31.2)));
+  if (aS > 0) {
+    const [gx, gy, gz] = scr(new THREE.Vector3(DRAG_POS.x, .3, DRAG_POS.z));
+    if (gz < 1) atxt('2,16 JT KM²', gx, gy - 60, { size: 44, w: 600, sp: 2, col: '#ffd08a', a: aS, id: 'n-gl-drag' });
+  }
+  // S6: Indonesia vs Greenland, same scale
+  const aC = ss(seg(t, 31.4, 31.9)) * (1 - ss(seg(t, 38.0, 38.5)));
+  if (aC > 0) {
+    txt('HAMPIR SAMA BESAR', Wd / 2, 300, { size: 44, w: 600, sp: 6, col: '#ffd08a', a: aC, id: 'c-verdict' });
+    const [ix, iy, iz] = scr(P(xzSea, 114, -2));
+    if (iz < 1) { pin(ix, iy, aC); atxt('INDONESIA', ix + 18, iy - 14, { size: 26, w: 600, sp: 5, col: C.light, a: aC, align: 'left', id: 'c-id-lab' }); atxt('1,90 JT KM²', ix + 18, iy + 30, { size: 46, w: 600, sp: 2, col: '#ffd08a', a: aC, align: 'left', id: 'c-id' }); }
+    const [gx, gy, gz] = scr(new THREE.Vector3(SEA_POS[0], .3, SEA_POS[1]));
+    if (gz < 1) { atxt('GREENLAND', gx, gy - 60, { size: 26, w: 600, sp: 5, col: C.light, a: aC, id: 'c-gl-lab' }); atxt('2,16 JT KM²', gx, gy - 16, { size: 46, w: 600, sp: 2, col: '#ffd08a', a: aC, id: 'c-gl' }); }
+  }
+  // S7: pins on the world map + the true-size Greenland at the equator
+  const aB = ss(seg(t, 38.7, 39.2)) * (1 - ss(seg(t, 43.0, 43.5)));
+  if (aB > 0) {
+    const [ix, iy, iz] = scr(P(xzWorld, 114, 0));
+    if (iz < 1) { pin(ix, iy, aB); atxt('INDONESIA', ix - 16, iy + 30, { size: 22, w: 600, sp: 4, align: 'right', col: C.light, a: aB, id: 'b-id' }); }
+    const [gx, gy, gz] = scr(P(xzWorld, -42, 74));
+    if (gz < 1) { pin(gx, gy, aB); atxt('GREENLAND', gx, gy + 280, { size: 22, w: 600, sp: 4, col: C.light, a: aB, id: 'b-gl' }); }
+    const [tx, ty, tz] = scr(P(xzWorld, -30, 0));
+    if (tz < 1) atxt('UKURAN ASLI', tx, ty + 70, { size: 19, w: 600, sp: 4, col: C.amberSoft, a: aB, id: 'b-true' });
+  }
+}
+function subtitles(t) {
+  const c = CUES.find(c => t >= c.t0 - .12 && t < c.t1 + .12);
+  g.save(); const gr = g.createLinearGradient(0, Ht - 320, 0, Ht); gr.addColorStop(0, 'rgba(6,10,15,0)'); gr.addColorStop(1, 'rgba(6,10,15,.68)');
+  g.fillStyle = gr; g.fillRect(0, Ht - 320, Wd, 320); g.restore();
+  if (!c) return;
+  const a = ss(seg(t, c.t0 - .12, c.t0 + .08)) * (1 - ss(seg(t, c.t1 - .08, c.t1 + .12)));
+  // wrap to at most 2 lines, ~48 chars each
+  const words = c.text.split(' '), lines = [''];
+  for (const w of words) { const cur = lines[lines.length - 1]; if ((cur + ' ' + w).trim().length > 48 && lines.length < 2) lines.push(w); else lines[lines.length - 1] = (cur + ' ' + w).trim(); }
+  const X = 96, Y0 = Ht - 150;
+  g.save(); g.globalAlpha = a; g.fillStyle = C.amber; g.fillRect(X - 22, Y0 - 24, 3, 24 + lines.length * 42); g.restore();
+  lines.forEach((s, i) => txt(s, X, Y0 + i * 42, { size: 30, w: 500, sp: .5, align: 'left', col: C.light, a, id: 'sub' + i, nobox: true }));
+}
+function credits(t) {
+  const a = ss(seg(t, .6, 1.4));
+  txt('DATA BRITANNICA · CIA WORLD FACTBOOK · CITRA SENTINEL-2 CLOUDLESS 2016 OLEH EOX (CC BY 4.0) · GARIS PANTAI NATURAL EARTH',
+    Wd - 30, Ht - 24, { size: 12, w: 500, sp: 1, align: 'right', col: 'rgba(240,232,216,.55)', base: 'alphabetic', a, id: 'credits', nobox: true });
+}
+function endCard(t) {
+  const a = ss(seg(t, 47.0, 47.4)); if (a <= 0) return;
+  const X = 100, Y = 520, e = eo(seg(t, 47.0, 47.6));
+  g.save(); g.globalAlpha = a * .55; g.fillStyle = '#04070b'; g.fillRect(X - 40, Y - 130, 880, 420); g.restore();
+  g.save(); g.globalAlpha = a; g.fillStyle = C.amber;
+  g.beginPath(); g.moveTo(X + 7, Y - 92); g.lineTo(X + 14, Y - 70); g.lineTo(X + 7, Y - 75); g.lineTo(X, Y - 70); g.closePath(); g.fill();
+  g.fillRect(X + 26, Y - 80, 60 * e, 3); g.restore();
+  txt('N', X + 7, Y - 56, { size: 13, w: 600, sp: 1, col: C.amberSoft, a, id: 'end-n', nobox: true });
+  txt('PETA INI BOHONG.', X - 2, Y, { size: 64, w: 600, sp: 4, align: 'left', col: C.light, a, id: 'end-title' });
+  txt('3D MAP EXPLAINER', X, Y + 56, { size: 20, w: 600, sp: 4, align: 'left', col: C.amberSoft, a, id: 'end-style' });
+  line([[X, Y + 92], [X + 440 * e, Y + 92]], 'rgba(246,238,224,.35)', 1, a);
+  txt('negara apa yang paling bikin kamu', X, Y + 150, { size: 30, w: 500, sp: 1, align: 'left', col: C.light, a, id: 'end-q1' });
+  txt('kaget ukuran aslinya?', X, Y + 192, { size: 30, w: 500, sp: 1, align: 'left', col: C.light, a, id: 'end-q2' });
+}
+
+// ---------- the frame at film time t ----------
+const EVF = [];
+function mapFrame(t, dist) {
+  // the drag: Greenland slides to the equator and shrinks to its true size (25.0-30.8)
+  // (the polygon itself is drawn by drawPoly in mapOverlay; only the position is tracked here)
+  const dk = eio(seg(t, 25.0, 30.8));
+  DRAG_POS = { x: lerp(DRAG_START[0], DRAG_END[0], dk), z: lerp(DRAG_START[1], DRAG_END[1], dk), s: lerp(1, TRUE_SCALE, dk) };
+  // planes
+  atlPlane.visible = t < 31.2;
+  seaPlane.visible = t >= 31.2 && t < 38.5;
+  worldPlane.visible = t >= 38.5 && t < 44.5;
+  renderer.render(scene, camera);
+}
+function globeFrame(t) {
+  setGlobeCam(t);
+  renderer.render(gscene, gcam);
+}
+function frame(t) {
+  TX = [];
+  const gW = t < 43.5 ? 0 : t < 44.5 ? ss(seg(t, 43.5, 44.5)) : 1;
+  const dist = gW < 1 ? setCamera(t) : 0;
+  g.setTransform(2, 0, 0, 2, 0, 0); g.clearRect(0, 0, Wd, Ht);
+  if (gW > 0 && gW < 1) {
+    globeFrame(t); g.setTransform(1, 0, 0, 1, 0, 0); sg.clearRect(0, 0, Wd * 2, Ht * 2); sg.drawImage(renderer.domElement, 0, 0);
+    mapFrame(t, dist);
+    g.globalAlpha = gW; g.drawImage(snap, 0, 0); g.globalAlpha = 1;
+    g.fillStyle = `rgba(232,214,180,${.18 * Math.sin(Math.PI * gW)})`; g.fillRect(0, 0, Wd * 2, Ht * 2);
+    g.setTransform(2, 0, 0, 2, 0, 0);
+  } else if (gW >= 1) globeFrame(t);
+  else mapFrame(t, dist);
+  if (gW < 1) { g.save(); g.globalAlpha = 1; mapOverlay(t); g.restore(); }
+  if (t >= 43.5) endCard(t);
+  if (!Q.has('nosubs')) subtitles(t);
+  credits(t);
+}
+
+window.DUR = T1 - T0;
+window.render = t => frame(t + T0);
+window.TEXTS = t => { window.render(t); return TX.map(o => ({ ...o })); };
+EVF.push(
+  { t: 0, type: 'space' }, { t: 2.0, type: 'pin' }, { t: 4.0, type: 'tick' }, { t: 5.0, type: 'tick' },
+  { t: 8.5, type: 'verdict' }, { t: 13.3, type: 'rhumb' }, { t: 24.0, type: 'equator' },
+  { t: 25.0, type: 'drag' }, { t: 27.3, type: 'shrink' }, { t: 31.2, type: 'compare' },
+  { t: 38.5, type: 'back' }, { t: 43.5, type: 'rise' }, { t: 47.5, type: 'sign' }, { t: 50.0, type: 'close' });
+window.EV = EVF.map(e => ({ ...e, t: e.t - T0 })).filter(e => e.t >= 0 && e.t <= T1 - T0);
+window.render(0);
+window.READY = true;
+</script>
+</body></html>

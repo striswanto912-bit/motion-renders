@@ -1,0 +1,30 @@
+Peta Dunia Bohong — CREDITS
+
+Film: Peta Dunia Bohong (3D Map Explainer, 50 s, 1080x1920, 24 fps)
+Narasi: ElevenLabs voice WING (LMO8Em46czmXgX8nuxIU), model eleven_v4
+Musik: "Harmonic Ambient Classical Theme" oleh TheoJT, CC BY 4.0
+  (Openverse / Freesound 698281, https://freesound.org/people/TheoJT/sounds/698281/)
+  — dipakai sebagai bed, dipotong ke 50 dtk, di-duck di bawah narasi.
+Foley: prosedural (core/audio/sfx.py).
+
+Data & fakta:
+- Greenland 2.166.086 km²; Afrika ~30.365.000 km² (rasio ~14×) — Encyclopaedia Britannica
+  ("Why Does Greenland Look So Big on Some Maps")
+- Indonesia total 1.904.569 km² (darat 1.811.569 km²) — Wikipedia / CIA World Factbook
+- Proyeksi Mercator 1569, Gerardus Mercator, konformal, buat navigasi — Britannica, coordinately.org
+- Perbandingan tambahan yang SALAH sengaja tidak dipakai: "Afrika lebih besar dari
+  AS + China + India + Eropa + Jepang digabung" (jumlahnya ~33,3 jt km² > 30,37 jt km²).
+  Lihat FACTS.md untuk sumber lengkap.
+
+Citra & peta:
+- Citra satelit Sentinel-2 Cloudless 2016 oleh EOX (CC BY 4.0), via tiles.maps.eox.at
+  (mosaik dunia z4, Atlantik z5, Asia Tenggara z6; semua URL di raw/manifest.jsonl)
+- Garis pantai Greenland: Natural Earth land-110m (world-atlas@2), domain publik
+- Afrika ditandai pin + label (land-110m menggabungkan Afrika-Eurasia jadi satu
+  daratan, jadi tidak ada outline Afrika terpisah)
+- Peta datar Web Mercator; globe equirectangular dari mosaik yang sama
+- Garis rhumb skematis; faktor perbesaran Mercator dihitung dari cos(lintang)
+  (Greenland di 74°LU → ukuran asli ×0,276 di khatulistiwa)
+
+Tidak ada gambar/video hasil generate AI di film ini; semuanya dibuat dari kode
+(three.js) + data publik di atas.
