@@ -311,8 +311,8 @@ function credits(t) {
     Wd - 30, Ht - 24, { size: 12, w: 500, sp: 1, align: 'right', col: 'rgba(240,232,216,.55)', base: 'alphabetic', a, id: 'credits', nobox: true });
 }
 function endCard(t) {
-  const a = ss(seg(t, 47.0, 47.4)); if (a <= 0) return;
-  const X = 100, Y = 520, e = eo(seg(t, 47.0, 47.6));
+  const a = ss(seg(t, 46.0, 46.4)); if (a <= 0) return;
+  const X = 100, Y = 520, e = eo(seg(t, 46.0, 46.6));
   g.save(); g.globalAlpha = a * .55; g.fillStyle = '#04070b'; g.fillRect(X - 40, Y - 130, 880, 420); g.restore();
   g.save(); g.globalAlpha = a; g.fillStyle = C.amber;
   g.beginPath(); g.moveTo(X + 7, Y - 92); g.lineTo(X + 14, Y - 70); g.lineTo(X + 7, Y - 75); g.lineTo(X, Y - 70); g.closePath(); g.fill();
@@ -368,7 +368,7 @@ EVF.push(
   { t: 0, type: 'space' }, { t: 2.0, type: 'pin' }, { t: 4.0, type: 'tick' }, { t: 5.0, type: 'tick' },
   { t: 8.5, type: 'verdict' }, { t: 13.3, type: 'rhumb' }, { t: 24.0, type: 'equator' },
   { t: 25.0, type: 'drag' }, { t: 27.3, type: 'shrink' }, { t: 31.2, type: 'compare' },
-  { t: 38.5, type: 'back' }, { t: 43.5, type: 'rise' }, { t: 47.5, type: 'sign' }, { t: 50.0, type: 'close' });
+  { t: 38.5, type: 'back' }, { t: 43.5, type: 'rise' }, { t: 46.2, type: 'sign' }, { t: 50.0, type: 'close' });
 window.EV = EVF.map(e => ({ ...e, t: e.t - T0 })).filter(e => e.t >= 0 && e.t <= T1 - T0);
 window.render(0);
 window.READY = true;
