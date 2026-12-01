@@ -118,7 +118,7 @@ jobs:
 
       - name: Readcheck (on-screen text fully in frame)
         working-directory: ${{ env.PROJECT_DIR }}
-        run: node "$LIB/core/render/readcheck.mjs" . > out/readcheck.txt && echo "readcheck ok" || { tail -20 out/readcheck.txt; exit 1; }
+        run: node "$LIB/core/render/readcheck.mjs" . --size "${{ inputs.size }}" > out/readcheck.txt && echo "readcheck ok" || { tail -20 out/readcheck.txt; exit 1; }
 
       - name: Poster still
         if: inputs.poster_time != ''
