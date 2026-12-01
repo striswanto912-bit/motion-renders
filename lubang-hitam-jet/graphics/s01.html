@@ -1,0 +1,202 @@
+<template id="three-tpl">
+  <div data-composition-id="three-comp" data-width="1080" data-height="1920" data-duration="57.04">
+<link rel="stylesheet" href="../assets/stage.css"><script src="../assets/media/gsap.min.js"></script><script src="../assets/explainer-data.js"></script><script src="../assets/stage.js"></script><script src="../assets/three.min.js"></script><script src="../assets/studio3d.js"></script>
+    <canvas id="webgl" width="1080" height="1920" data-layout-allow-overflow style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+    <div id="endcard" style="position:absolute;inset:0;background:#000;display:flex;align-items:center;justify-content:center;opacity:0">
+      <div style="font-family:Inter,Arial,sans-serif;font-size:120px;font-weight:800;color:#fff;letter-spacing:4px">SiiWazz</div>
+    </div>
+    <script>
+      // Seeded PRNG (deterministic; no Math.random in onTick)
+      function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;}}
+      const rng = mulberry32(1337);
+
+      const studio = Studio3D.create("three-comp", "#webgl");
+
+      // Round soft sprite so particles/stars render as glowing dots, not squares
+      function dotTexture() {
+        const c = document.createElement("canvas");
+        c.width = 64; c.height = 64;
+        const g = c.getContext("2d");
+        const grad = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+        grad.addColorStop(0, "rgba(255,255,255,1)");
+        grad.addColorStop(0.4, "rgba(255,255,255,0.7)");
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 64, 64);
+        return new THREE.CanvasTexture(c);
+      }
+      const dotTex = dotTexture();
+
+      // ---- Backdrop: starfield ----
+      const starCount = 900;
+      const starPos = new Float32Array(starCount * 3);
+      for (let i = 0; i < starCount; i++) {
+        const r = 28 + rng() * 55;
+        const th = rng() * Math.PI * 2;
+        const ph = Math.acos(2 * rng() - 1);
+        starPos[i*3]   = r * Math.sin(ph) * Math.cos(th);
+        starPos[i*3+1] = r * Math.cos(ph) * 0.9;
+        starPos[i*3+2] = r * Math.sin(ph) * Math.sin(th) - 18;
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+      const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xcfd8ff, size: 0.14, map: dotTex, transparent: true, opacity: 0.9, depthWrite: false }));
+      studio.scene.add(stars);
+
+      // ---- Black hole: pure black sphere + photon ring ----
+      const hole = new THREE.Mesh(
+        new THREE.SphereGeometry(1.25, 48, 32),
+        new THREE.MeshBasicMaterial({ color: 0x000000 })
+      );
+      studio.scene.add(hole);
+      const photon = new THREE.Mesh(
+        new THREE.TorusGeometry(1.32, 0.07, 12, 96),
+        studio.materials.emissiveGlow(0xffa63d, 2.4)
+      );
+      photon.rotation.x = Math.PI / 2.35;
+      studio.scene.add(photon);
+      const photon2 = new THREE.Mesh(
+        new THREE.TorusGeometry(1.45, 0.035, 12, 96),
+        studio.materials.emissiveGlow(0xffd27a, 1.6)
+      );
+      photon2.rotation.x = Math.PI / 2.35;
+      studio.scene.add(photon2);
+
+      // ---- Accretion disk: two tilted glowing rings (kept smaller/dimmer so the hole reads) ----
+      const disk = new THREE.Group();
+      const ringMat = new THREE.MeshBasicMaterial({ color: 0xff7a1a, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+      const ringMat2 = new THREE.MeshBasicMaterial({ color: 0xff8c2e, transparent: true, opacity: 0.3, side: THREE.DoubleSide });
+      const ring1 = new THREE.Mesh(new THREE.RingGeometry(1.5, 2.5, 96), ringMat);
+      const ring2 = new THREE.Mesh(new THREE.RingGeometry(2.5, 3.0, 96), ringMat2);
+      disk.add(ring1, ring2);
+      disk.rotation.x = Math.PI / 2.35;
+      studio.scene.add(disk);
+      // hot inner rim
+      const rim = new THREE.Mesh(
+        new THREE.TorusGeometry(1.55, 0.16, 12, 96),
+        studio.materials.emissiveGlow(0xffe08a, 2.0)
+      );
+      rim.rotation.x = Math.PI / 2.35;
+      studio.scene.add(rim);
+
+      // ---- Relativistic jets: twin beams along Y (up/down), cyan-white ----
+      function makeJet(dir) {
+        const g = new THREE.Group();
+        const outer = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42, 0.62, 15, 24, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+        );
+        const core = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.16, 0.26, 15, 16, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false })
+        );
+        outer.position.y = dir * 8.6;
+        core.position.y = dir * 8.6;
+        g.add(outer, core);
+        g.userData = { outer, core };
+        return g;
+      }
+      const jetUp = makeJet(1);
+      const jetDown = makeJet(-1);
+      studio.scene.add(jetUp, jetDown);
+
+      // ---- Jet particles: streaming outward along both beams ----
+      const P = 420;
+      const pBase = [];
+      for (let i = 0; i < P; i++) {
+        pBase.push({ r: 0.1 + rng() * 0.42, a: rng() * Math.PI * 2, off: rng(), spd: 0.55 + rng() * 0.9, dir: i % 2 === 0 ? 1 : -1 });
+      }
+      const pPos = new Float32Array(P * 3);
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute("position", new THREE.BufferAttribute(pPos, 3));
+      const points = new THREE.Points(pGeo, new THREE.PointsMaterial({ color: 0xbfe9ff, size: 0.2, map: dotTex, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+      studio.scene.add(points);
+
+      // ---- Infall particles: spiralling into the hole (orange) ----
+      const Q = 260;
+      const qBase = [];
+      for (let i = 0; i < Q; i++) {
+        qBase.push({ r0: 3.4 + rng() * 2.6, a: rng() * Math.PI * 2, spd: 0.25 + rng() * 0.5, y0: (rng() - 0.5) * 0.7 });
+      }
+      const qPos = new Float32Array(Q * 3);
+      const qGeo = new THREE.BufferGeometry();
+      qGeo.setAttribute("position", new THREE.BufferAttribute(qPos, 3));
+      const infall = new THREE.Points(qGeo, new THREE.PointsMaterial({ color: 0xff9a3d, size: 0.17, map: dotTex, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
+      studio.scene.add(infall);
+
+      // ---- Plaques (kinetic type, <=6 words each) ----
+      function plaque(text, x, y, z, w, fs) {
+        const p = studio.makePlaque(text, { width: w || 3.0, fontSize: fs || 62, bg: "#0a0f1e", fg: "#ffffff", border: "#38bdf8" });
+        p.position.set(x, y, z);
+        p.visible = false;
+        studio.scene.add(p);
+        return p;
+      }
+      const pl1 = plaque("MUNTAH CAHAYA?", 0, 3.4, 1.2, 2.8, 62);
+      const pl2 = plaque("5.000 TAHUN CAHAYA", 0, 4.2, 1.2, 3.0, 56);
+      const pl3 = plaque("99% KECEPATAN CAHAYA", 0, 3.6, 1.2, 3.0, 48);
+      const pl4 = plaque("CAKRAM GAS PANAS", 0, 3.2, 1.2, 2.6, 62);
+      const pl5 = plaque("MEDAN MAGNET", 0, -3.4, 1.2, 2.4, 62);
+      const pl6 = plaque("KETELEN vs DITEMBAKKIN", 0, 3.8, 1.2, 3.0, 46);
+      const pl7 = plaque("1918", -2.6, 2.6, 1.2, 1.6, 62);
+      const pl8 = plaque("MERIAM KOSMIK", 0, 3.6, 1.2, 2.6, 62);
+      const plaques = [pl1, pl2, pl3, pl4, pl5, pl6, pl7, pl8];
+      const sceneOf = [[0, 8.31], [8.31, 20.03], [20.03, 26.23], [26.23, 34.48], [26.23, 34.48], [34.48, 42.01], [42.01, 49.53], [49.53, 55.0]];
+
+      // ---- Camera: one continuous take, 7 scenes ----
+      studio.setCameraPath([
+        { t: 0,     pos: [0.4, -3.4, 8.2],  target: [0, 1.2, 0], fov: 48 },
+        { t: 8.31,  pos: [0.6, -5.0, 17.0], target: [0, 2.5, 0], fov: 48 },
+        { t: 20.03, pos: [7.5, 1.5, 11.0],  target: [0, 4.0, 0], fov: 48 },
+        { t: 26.23, pos: [10.5, 0.8, 5.5],  target: [0, 0.2, 0], fov: 48 },
+        { t: 34.48, pos: [-8.0, 2.5, 9.5],  target: [0, 0.8, 0], fov: 48 },
+        { t: 42.01, pos: [0.0, 0.5, 19.0],  target: [0, 0.0, 0], fov: 48 },
+        { t: 49.53, pos: [0.3, -2.6, 8.6],  target: [0, 1.4, 0], fov: 48 },
+        { t: 57.04, pos: [0.3, -2.2, 7.6],  target: [0, 1.4, 0], fov: 48 }
+      ]);
+
+      const endcard = document.getElementById("endcard");
+      studio.onTick((t) => {
+        // disk spin + photon ring shimmer
+        disk.rotation.z = t * 0.35;
+        rim.rotation.z = t * 0.35;
+        photon.rotation.z = t * 0.12;
+        // jet pulse
+        const pulse = 0.5 + 0.08 * Math.sin(t * 2.2);
+        jetUp.userData.outer.material.opacity = pulse;
+        jetDown.userData.outer.material.opacity = pulse;
+        jetUp.userData.core.material.opacity = 0.8 + 0.1 * Math.sin(t * 3.1);
+        jetDown.userData.core.material.opacity = 0.8 + 0.1 * Math.sin(t * 3.1 + 1.2);
+        // jet particles stream outward
+        for (let i = 0; i < P; i++) {
+          const b = pBase[i];
+          const y = b.dir * (1.4 + (((b.off + t * 0.09 * b.spd) % 1) * 13.5));
+          pPos[i*3]   = Math.cos(b.a) * b.r;
+          pPos[i*3+1] = y;
+          pPos[i*3+2] = Math.sin(b.a) * b.r;
+        }
+        pGeo.attributes.position.needsUpdate = true;
+        // infall particles spiral inward
+        for (let i = 0; i < Q; i++) {
+          const b = qBase[i];
+          const r = Math.max(1.6, b.r0 - t * 0.12 * b.spd - (b.r0 - 1.6) * 0);
+          const rr = 1.6 + ((b.r0 - 1.6 + t * 0.35 * b.spd) % (b.r0 - 1.6 + 0.001));
+          const ang = b.a + t * 0.55 * b.spd;
+          qPos[i*3]   = Math.cos(ang) * rr;
+          qPos[i*3+1] = b.y0 + Math.sin(t * 0.8 + i) * 0.08;
+          qPos[i*3+2] = Math.sin(ang) * rr;
+        }
+        qGeo.attributes.position.needsUpdate = true;
+        // plaques per scene
+        for (let i = 0; i < plaques.length; i++) {
+          const [a, b] = sceneOf[i];
+          const on = t >= a && t < b;
+          plaques[i].visible = on;
+          if (on) { studio.faceCamera(plaques[i]); studio.clampAboveCaptions(plaques[i]); }
+        }
+        // end card: fade in at 55.0s, hold to end
+        endcard.style.opacity = t >= 55.0 ? String(Math.min(1, (t - 55.0) / 0.4)) : "0";
+      }).finalize();
+    </script>
+  </div>
+</template>
